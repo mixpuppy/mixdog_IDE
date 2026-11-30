@@ -33,6 +33,10 @@ interface Detail extends Item {
   sha: string
   pipeline: string | null
   canMerge: boolean
+  mergeCode: string
+  block: string | null
+  checking: boolean
+  rebasing: boolean
   approvedBy: string[]
   approvedByMe: boolean
   approvalsLeft: number | null
@@ -179,6 +183,20 @@ async function merge(): Promise<void> {
   await act('merge', () => window.api.gitlab.merge(P(), d.iid, { squash: squash.value, removeSource: removeSource.value, sha: d.sha }), `!${d.iid} 을(를) 병합했습니다`)
 }
 
+async function rebase(): Promise<void> {
+  const d = detail.value
+  if (!d) return
+  if (!(await confirmSheet('리베이스', `GitLab 서버에서 '${d.source}' 를 '${d.target}' 최신 위로 리베이스합니다.\n(소스 브랜치가 강제 푸시되므로, 로컬에 이 브랜치가 있으면 나중에 Pull 할 때 맞춰야 합니다)`, '리베이스'))) return
+  await act('rebase', () => window.api.gitlab.rebase(P(), d.iid), '리베이스했습니다')
+}
+
+const recheck = async (): Promise<void> => {
+  if (detail.value) await openDetail(detail.value.iid)
+}
+
+/** merge is refused for a known reason (conflicts have their own box below) */
+const blocked = computed(() => !!detail.value?.block && !detail.value.conflicts)
+
 async function closeMr(): Promise<void> {
   const d = detail.value
   if (!d) return
@@ -224,7 +242,7 @@ const ago = (iso: string): string => {
   return `${Math.round(s / 86400)}일 전`
 }
 const pipelineText: Record<string, string> = { success: '성공', failed: '실패', running: '실행 중', pending: '대기', canceled: '취소됨', skipped: '건너뜀', manual: '수동' }
-const statusCls = (s: string): string => (s === '병합 가능' ? 'ok' : s === '충돌' || s === '병합 불가' ? 'bad' : 'wait')
+const statusCls = (s: string): string => (s === '병합 가능' ? 'ok' : s === '충돌' || s === '병합 불가' || s === '리베이스 필요' ? 'bad' : 'wait')
 const fileName = (p: string): string => p.split('/').pop() ?? p
 const fileDir = (p: string): string => p.split('/').slice(0, -1).join('/')
 const openWeb = (url: string): void => void window.api.openExternal(url)
@@ -299,10 +317,27 @@ const canApprove = computed(() => !!detail.value && !detail.value.approvedByMe)
           <button class="primary-btn" :disabled="!!busy" @click="resolveConflicts">{{ busy === 'resolve' ? '준비 중…' : '충돌 해결' }}</button>
         </div>
 
+        <div v-else-if="detail.mergeCode === 'need_rebase'" class="conflict">
+          <span class="grow">{{ detail.block }}</span>
+          <button class="primary-btn" :disabled="!!busy" @click="rebase">{{ busy === 'rebase' ? '리베이스 중…' : '리베이스' }}</button>
+        </div>
+        <div v-else-if="detail.checking || detail.rebasing" class="notice">
+          <span class="grow">{{ detail.rebasing ? 'GitLab 에서 리베이스가 진행 중입니다.' : 'GitLab 이 아직 병합 가능 여부를 확인하는 중입니다.' }}</span>
+          <button class="btn" :disabled="!!busy" @click="recheck">{{ busy === 'detail' ? '확인 중…' : '다시 확인' }}</button>
+        </div>
+        <div v-else-if="blocked" class="notice">
+          <span class="grow">{{ detail.block }}</span>
+        </div>
+
         <div class="actions">
           <button v-if="canApprove" class="btn" :disabled="!!busy" @click="approve(true)">👍 승인</button>
           <button v-else class="btn" :disabled="!!busy" @click="approve(false)">승인 취소</button>
-          <button class="primary-btn" :disabled="!!busy || detail.conflicts || !detail.canMerge || detail.draft" :title="detail.draft ? 'Draft 는 병합할 수 없습니다' : !detail.canMerge ? '병합 권한이 없습니다' : ''" @click="merge">
+          <button
+            class="primary-btn"
+            :disabled="!!busy || detail.conflicts || !detail.canMerge || detail.draft || blocked || detail.rebasing"
+            :title="detail.draft ? 'Draft 는 병합할 수 없습니다' : !detail.canMerge ? '병합 권한이 없습니다' : detail.block ?? ''"
+            @click="merge"
+          >
             {{ busy === 'merge' ? '병합 중…' : '병합' }}
           </button>
           <button class="btn" :disabled="!!busy" @click="closeMr">MR 닫기</button>
@@ -480,6 +515,16 @@ code {
   border-radius: 8px;
   font-size: 12.5px;
   background: color-mix(in srgb, var(--red) 10%, var(--surface));
+}
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  background: color-mix(in srgb, #ff9f0a 12%, var(--surface));
 }
 .actions {
   display: flex;

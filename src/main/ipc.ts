@@ -202,6 +202,7 @@ dbHandle('gitlab:detail', async (p: string, iid: number) => GL.mrDetail(p, iid))
 dbHandle('gitlab:approve', async (p: string, iid: number, on: boolean, sha?: string) => GL.approveMr(p, iid, on, sha))
 dbHandle('gitlab:merge', async (p: string, iid: number, o: { squash: boolean; removeSource: boolean; sha?: string }) => GL.mergeMr(p, iid, o))
 dbHandle('gitlab:close', async (p: string, iid: number) => GL.closeMr(p, iid))
+dbHandle('gitlab:rebase', async (p: string, iid: number) => GL.rebaseMr(p, iid))
 dbHandle('gitlab:prepareMerge', async (p: string, source: string, target: string) => GL.prepareMrMerge(p, source, target))
 // conflict resolver
 dbHandle('git:conflict', async (p: string, path: string) => G.conflictVersions(p, path))

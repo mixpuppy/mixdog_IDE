@@ -164,6 +164,12 @@ button {
 .primary-btn:hover {
   filter: brightness(1.08);
 }
+.primary-btn:disabled {
+  opacity: 0.4;
+  filter: none;
+  cursor: default;
+  box-shadow: none;
+}
 
 .section-label {
   font-size: 11px;

@@ -136,6 +136,7 @@ const api = {
     approve: (p: string, iid: number, on: boolean, sha?: string) => dbInvoke('gitlab:approve', p, iid, on, sha),
     merge: (p: string, iid: number, o: { squash: boolean; removeSource: boolean; sha?: string }) => dbInvoke<{ state: string }>('gitlab:merge', p, iid, o),
     close: (p: string, iid: number) => dbInvoke('gitlab:close', p, iid),
+    rebase: (p: string, iid: number) => dbInvoke('gitlab:rebase', p, iid),
     prepareMerge: (p: string, source: string, target: string) => dbInvoke<{ branch: string; conflicts: string[]; merged: boolean }>('gitlab:prepareMerge', p, source, target)
   },
   /** 3-way conflict resolver */

@@ -276,6 +276,8 @@ interface GlMr {
   merge_status: string
   detailed_merge_status?: string
   has_conflicts: boolean
+  rebase_in_progress?: boolean
+  merge_error?: string | null
   web_url: string
   updated_at: string
   sha: string
@@ -312,6 +314,50 @@ function statusText(m: GlMr): string {
   if (m.merge_status === 'can_be_merged') return '병합 가능'
   if (m.merge_status === 'cannot_be_merged') return '병합 불가'
   return '확인 중'
+}
+
+/** why GitLab will refuse the merge right now (null = nothing known against it) */
+function mergeBlock(m: GlMr): string | null {
+  if (m.state !== 'opened') return null
+  const d = m.detailed_merge_status
+  const why: Record<string, string> = {
+    conflict: '대상 브랜치와 충돌이 있어 병합할 수 없습니다.',
+    need_rebase: '이 프로젝트는 Fast-forward 병합만 허용합니다. 소스 브랜치를 대상 브랜치 최신으로 리베이스해야 병합할 수 있습니다.',
+    not_approved: '필요한 승인을 아직 받지 못했습니다.',
+    ci_must_pass: '파이프라인이 성공해야 병합할 수 있습니다.',
+    ci_still_running: '파이프라인이 아직 실행 중입니다. 끝난 뒤 병합할 수 있습니다.',
+    draft_status: 'Draft MR 은 병합할 수 없습니다. 웹에서 Ready 로 바꾸세요.',
+    discussions_not_resolved: '해결되지 않은 토론(코멘트)이 있습니다. 웹에서 모두 해결해야 병합할 수 있습니다.',
+    blocked_status: '다른 MR 이 먼저 병합돼야 합니다.',
+    requested_changes: '리뷰어가 변경을 요청했습니다.',
+    jira_association_missing: '제목이나 설명에 Jira 이슈가 있어야 병합할 수 있습니다.',
+    not_open: '열린 MR 이 아닙니다.'
+  }
+  if (d && why[d]) return why[d]
+  if (!d && m.has_conflicts) return why.conflict
+  if (m.merge_status === 'cannot_be_merged') return 'GitLab 이 이 MR 을 병합할 수 없다고 판단했습니다 (충돌 등). 웹에서 이유를 확인하세요.'
+  return null
+}
+
+const CHECKING = new Set(['checking', 'unchecked', 'preparing', 'approvals_syncing', 'cannot_be_merged_recheck'])
+const isChecking = (m: GlMr): boolean =>
+  m.state === 'opened' && (m.detailed_merge_status ? CHECKING.has(m.detailed_merge_status) : CHECKING.has(m.merge_status))
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * An MR with its merge status worked out. GitLab computes it lazily ("확인 중" right after the MR is
+ * created or its branches move), and merging during that time fails with 406: ask for a recheck and
+ * wait a few seconds for the answer.
+ */
+async function getMr(host: string, id: number, iid: number, waitMs = 8000): Promise<GlMr> {
+  const url = `/projects/${id}/merge_requests/${iid}`
+  let m = await api<GlMr>(host, `${url}?with_merge_status_recheck=true&include_rebase_in_progress=true`)
+  const until = Date.now() + waitMs
+  while ((isChecking(m) || m.rebase_in_progress) && Date.now() < until) {
+    await sleep(700)
+    m = await api<GlMr>(host, `${url}?include_rebase_in_progress=true`)
+  }
+  return m
 }
 
 async function projectFor(projectPath: string): Promise<{ host: string; id: number; remote: string; project: string }> {
@@ -353,6 +399,13 @@ export interface MrDetail extends MrListItem {
   sha: string
   pipeline: string | null
   canMerge: boolean
+  /** detailed_merge_status (or merge_status on old servers) */
+  mergeCode: string
+  /** why GitLab refuses the merge now, in Korean */
+  block: string | null
+  /** GitLab is still working out whether it can be merged */
+  checking: boolean
+  rebasing: boolean
   approvedBy: string[]
   approvedByMe: boolean
   /** approvals still needed (Premium rules), null when the server does not say */
@@ -371,7 +424,7 @@ export async function mrDetail(projectPath: string, iid: number): Promise<MrDeta
   const root = await needRoot(projectPath)
   const p = await projectFor(projectPath)
   const me = await api<GlUser>(p.host, '/user')
-  const m = await api<GlMr>(p.host, `/projects/${p.id}/merge_requests/${iid}`)
+  const m = await getMr(p.host, p.id, iid)
   let approvedBy: string[] = []
   let approvedByMe = false
   let approvalsLeft: number | null = null
@@ -417,6 +470,10 @@ export async function mrDetail(projectPath: string, iid: number): Promise<MrDeta
     draft: !!(m.draft ?? m.work_in_progress),
     status: statusText(m),
     conflicts: m.has_conflicts || m.detailed_merge_status === 'conflict',
+    mergeCode: m.detailed_merge_status ?? m.merge_status,
+    block: mergeBlock(m),
+    checking: isChecking(m),
+    rebasing: !!m.rebase_in_progress,
     url: m.web_url,
     updated: m.updated_at,
     description: m.description ?? '',
@@ -446,12 +503,58 @@ export async function approveMr(projectPath: string, iid: number, approve: boole
 
 export async function mergeMr(projectPath: string, iid: number, opts: { squash: boolean; removeSource: boolean; sha?: string }): Promise<{ state: string }> {
   const p = await projectFor(projectPath)
-  const r = await api<{ state: string }>(p.host, `/projects/${p.id}/merge_requests/${iid}/merge`, {
-    method: 'PUT',
-    body: { squash: opts.squash, should_remove_source_branch: opts.removeSource, ...(opts.sha ? { sha: opts.sha } : {}) }
-  })
+  const doMerge = (): Promise<{ state: string }> =>
+    api<{ state: string }>(p.host, `/projects/${p.id}/merge_requests/${iid}/merge`, {
+      method: 'PUT',
+      body: { squash: opts.squash, should_remove_source_branch: opts.removeSource, ...(opts.sha ? { sha: opts.sha } : {}) }
+    })
+  let r: { state: string }
+  try {
+    r = await doMerge()
+  } catch (e) {
+    // 405/406/409/422: GitLab will not merge now. Find out why and say it plainly
+    const code = e instanceof GitLabError ? e.status : 0
+    if (![405, 406, 409, 422].includes(code ?? 0)) throw e
+    const m = await getMr(p.host, p.id, iid)
+    if (m.state === 'merged') return { state: 'merged' }
+    const why = mergeBlock(m)
+    if (why) throw new GitLabError(why, code)
+    if (code === 409) throw new GitLabError('MR 을 연 뒤 소스 브랜치에 새 커밋이 올라왔습니다. 새로 고친 뒤 다시 병합하세요.', code)
+    // status was still being worked out when we asked: now it is known and nothing blocks, try once more
+    if (!isChecking(m)) {
+      try {
+        r = await doMerge()
+        publish('git.mr.merge', { project: p.project, iid, state: r.state })
+        return { state: r.state }
+      } catch {
+        /* fall through to the message below */
+      }
+    }
+    throw new GitLabError(
+      isChecking(m)
+        ? 'GitLab 이 아직 병합 가능 여부를 확인하는 중입니다. 잠시 뒤 다시 시도하세요.'
+        : `GitLab 이 병합을 거부했습니다 (${(e as Error).message}). 웹에서 이유를 확인하세요.`,
+      code
+    )
+  }
   publish('git.mr.merge', { project: p.project, iid, state: r.state })
   return { state: r.state }
+}
+
+/** need_rebase: let GitLab rebase the source branch onto the target (no local work) */
+export async function rebaseMr(projectPath: string, iid: number): Promise<void> {
+  const p = await projectFor(projectPath)
+  await api(p.host, `/projects/${p.id}/merge_requests/${iid}/rebase`, { method: 'PUT', body: {} })
+  publish('git.mr.rebase', { project: p.project, iid })
+  // runs in the background on the server: wait for it (up to a minute)
+  const until = Date.now() + 60000
+  let m = await api<GlMr>(p.host, `/projects/${p.id}/merge_requests/${iid}?include_rebase_in_progress=true`)
+  while (m.rebase_in_progress && Date.now() < until) {
+    await sleep(1000)
+    m = await api<GlMr>(p.host, `/projects/${p.id}/merge_requests/${iid}?include_rebase_in_progress=true`)
+  }
+  if (m.merge_error) throw new GitLabError(`리베이스하지 못했습니다: ${m.merge_error}. 충돌이 있으면 '충돌 해결' 로 로컬에서 해결하세요.`)
+  if (m.rebase_in_progress) throw new GitLabError('리베이스가 아직 진행 중입니다. 잠시 뒤 새로 고쳐 확인하세요.')
 }
 
 export async function closeMr(projectPath: string, iid: number): Promise<void> {
