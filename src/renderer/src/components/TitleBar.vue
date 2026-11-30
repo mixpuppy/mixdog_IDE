@@ -97,7 +97,6 @@ function start(debug: boolean): void {
       <button class="ai-btn" :class="{ on: ai.visible }" title="Claude (Ctrl+Shift+A)" @click="ai.visible = !ai.visible">
         ✦ <span>Claude</span><span v-if="ai.tabs.some((t) => t.exited === null)" class="dot" /><span v-if="ai.tabs.length > 1" class="count">{{ ai.tabs.length }}</span>
       </button>
-      <button class="icon-btn" title="검색 (Shift 두 번, 준비 중)"><Icon name="search" /></button>
       <button class="icon-btn" title="프로젝트 설정 (Ctrl+Alt+Shift+S)" @click="store.project && run('settings.project')"><Icon name="settings" /></button>
     </div>
   </header>

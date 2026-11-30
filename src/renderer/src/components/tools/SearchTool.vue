@@ -5,7 +5,15 @@
  */
 import { ref, watch, computed, nextTick } from 'vue'
 import FileIcon from '../FileIcon.vue'
-import { find, runFind, openAt, findOptions, type FileMatches } from '../../search'
+import { find, runFind, openAt, findOptions, openGoto, type FileMatches, type GotoMode } from '../../search'
+
+/** the other ways to search, shown while nothing is typed here */
+const GOTO: { mode: GotoMode; label: string; key: string }[] = [
+  { mode: 'all', label: '어디서나 찾기', key: 'Shift 두 번' },
+  { mode: 'classes', label: '클래스 찾기', key: 'Ctrl+N' },
+  { mode: 'files', label: '파일 찾기', key: 'Ctrl+Shift+N' },
+  { mode: 'recent', label: '최근 파일', key: 'Ctrl+E' }
+]
 import { store, tabsOf } from '../../store'
 import { confirmSheet } from '../../ui'
 
@@ -144,6 +152,12 @@ async function replaceAll(files: FileMatches[] = find.results): Promise<void> {
         </template>
       </template>
       <div v-if="!store.project" class="none">프로젝트를 먼저 여세요</div>
+      <div v-else-if="!find.query" class="alt-find">
+        <div class="alt-h">다른 찾기</div>
+        <button v-for="g in GOTO" :key="g.mode" class="alt-row" @click="openGoto(g.mode)">
+          <span>{{ g.label }}</span><kbd>{{ g.key }}</kbd>
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -312,5 +326,39 @@ mark {
 .none {
   padding: 16px;
   color: var(--text-faint);
+}
+.alt-find {
+  padding: 10px 10px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.alt-h {
+  padding: 0 0 4px 22px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.alt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 8px 0 22px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  text-align: left;
+}
+.alt-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.alt-row kbd {
+  font: 11px var(--font-ui);
+  color: var(--text-faint);
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
 }
 </style>
