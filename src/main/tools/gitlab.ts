@@ -284,6 +284,7 @@ interface GlMr {
   user?: { can_merge: boolean }
   squash?: boolean
   force_remove_source_branch?: boolean
+  diff_refs?: { base_sha: string | null; head_sha: string | null; start_sha: string | null } | null
 }
 
 /** detailed_merge_status (GitLab 15.6+) / merge_status → Korean */
@@ -388,9 +389,21 @@ export async function mrDetail(projectPath: string, iid: number): Promise<MrDeta
   let head: string | null = null
   let filesError: string | undefined
   try {
-    await git(root, ['fetch', '--no-tags', p.remote, m.source_branch, m.target_branch])
-    head = `${p.remote}/${m.source_branch}`
-    base = (await git(root, ['merge-base', `${p.remote}/${m.target_branch}`, head])).trim()
+    // GitLab keeps every MR's commits at refs/merge-requests/<iid>/head, so this works even when the
+    // source branch was deleted (merged with "delete source branch") or lives under another name / fork
+    const mrRef = `refs/remotes/${p.remote}/merge-requests/${iid}`
+    try {
+      await git(root, ['fetch', '--no-tags', p.remote, `+refs/merge-requests/${iid}/head:${mrRef}`, m.target_branch])
+      head = mrRef
+    } catch {
+      await git(root, ['fetch', '--no-tags', p.remote, m.source_branch, m.target_branch])
+      head = `${p.remote}/${m.source_branch}`
+    }
+    // GitLab's own base (what its "Changes" tab compares against), else the merge-base
+    const glBase = m.diff_refs?.base_sha
+    base = glBase && (await git(root, ['cat-file', '-e', `${glBase}^{commit}`]).then(() => true, () => false))
+      ? glBase
+      : (await git(root, ['merge-base', `${p.remote}/${m.target_branch}`, head])).trim()
     files = parseNameStatus(await git(root, ['diff', '--name-status', '-z', '-M', base, head])).map((f) => ({ path: f.path, from: f.from, x: f.x }))
   } catch (e) {
     filesError = `변경 파일을 가져오지 못했습니다: ${(e as Error).message}`

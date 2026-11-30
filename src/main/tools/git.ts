@@ -26,6 +26,18 @@ function gitEnv(): NodeJS.ProcessEnv {
 
 export class GitError extends Error {}
 
+/**
+ * Git Credential Manager prints a boxed "SECURITY WARNING" on every network call when TLS
+ * verification is off (self-signed company GitLab); it is not the error, so drop it.
+ */
+function stripGcmNoise(text: string): string {
+  return text
+    .split(/\r?\n/)
+    .filter((l) => !/^warning:\s*(\|.*\|?|-{3,}.*|.*SECURITY WARNING.*|.*TLS certificate verification.*|.*HTTPS connections may not be secure.*|.*aka\.ms\/gcmcore-tlsverify.*)?\s*$/i.test(l))
+    .join('\n')
+    .trim()
+}
+
 /** Run git and return stdout. `input` goes to stdin. */
 export function git(cwd: string, args: string[], opts: { input?: string; maxBuffer?: number; raw?: boolean; okExit?: number[] } = {}): Promise<string> {
   return new Promise((resolvePromise, reject) => {
@@ -36,7 +48,7 @@ export function git(cwd: string, args: string[], opts: { input?: string; maxBuff
       (err, stdout, stderr) => {
         const code = (err as { code?: unknown } | null)?.code
         if (err && !(typeof code === 'number' && opts.okExit?.includes(code))) {
-          const msg = (stderr?.toString('utf-8') || stdout?.toString('utf-8') || err.message).trim()
+          const msg = stripGcmNoise(stderr?.toString('utf-8') ?? '') || (stdout?.toString('utf-8') || err.message).trim()
           reject(new GitError(msg))
         } else resolvePromise(stdout.toString(opts.raw ? 'latin1' : 'utf-8'))
       }
