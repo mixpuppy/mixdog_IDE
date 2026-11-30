@@ -6,7 +6,7 @@ import EditorArea from './components/EditorArea.vue'
 import Dock from './components/tools/Dock.vue'
 import ToolHost from './components/tools/ToolHost.vue'
 import DropZones from './components/tools/DropZones.vue'
-import { layout, toggleTool, showTool } from './layout'
+import { layout, toggleTool, showTool, isToolVisible } from './layout'
 import StatusBar from './components/StatusBar.vue'
 import Toast from './components/Toast.vue'
 import UiLayer from './components/UiLayer.vue'
@@ -56,6 +56,11 @@ window.api.window.onState((s) => (store.maximized = s.maximized))
 
 // Re-detect JDK / build tool / run config whenever the project changes.
 watch(() => store.project?.path, () => loadProjectInfo())
+// leaving the Git view for the editor (a file opened from a commit, Go to file, a SQL script…):
+// the left tool window follows, like clicking the project button
+watch(() => store.mainView, (v, old) => {
+  if (v === 'editor' && old === 'git' && isToolVisible('git')) showTool('project')
+})
 
 /** Global shortcuts (IntelliJ Windows keymap). Editor-only keys live in CodeEditor. */
 const KEYS: { match: (e: KeyboardEvent) => boolean; action: () => unknown }[] = [
