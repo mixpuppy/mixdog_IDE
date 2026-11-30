@@ -5,7 +5,7 @@
 import { reactive, watch } from 'vue'
 import { store } from './store'
 import { toast, ide } from './ide'
-import { confirmSheet, promptText, showError } from './ui'
+import { confirmSheet, promptText, showError, chooseSheet } from './ui'
 import { explainGitError } from './giterrors'
 import { startTask, endTask } from './tasks'
 import { showTool } from './layout'
@@ -153,7 +153,9 @@ export const git = reactive({
   outgoing: new Set<string>(),
   incoming: new Set<string>(),
   compareAhead: 0,
-  compareBehind: 0
+  compareBehind: 0,
+  /** file history mode (IntelliJ "Show History"): the graph lists only commits that touched this file */
+  history: null as null | { abs: string; rel: string; at: Record<string, { path: string; from?: string; x: string }> }
 })
 
 const P = (): string => {
@@ -180,9 +182,10 @@ export async function refresh(full = true): Promise<void> {
       return
     }
     if (!full) return
+    const hist = git.history
     const [r, lg] = await Promise.all([
       window.api.git.refs(P()) as unknown as Promise<{ refs: RefInfo[]; stashes: StashInfo[]; remotes: string[] }>,
-      window.api.git.log(P(), git.limit, git.scope, git.compareWith) as unknown as Promise<{ commits: Commit[]; head: string | null; compare: string | null; outgoing: string[]; incoming: string[]; ahead: number; behind: number }>
+      hist ? historyLog(hist.abs) : (window.api.git.log(P(), git.limit, git.scope, git.compareWith) as unknown as Promise<LogData>)
     ])
     if (my !== seq) return
     git.refs = r.refs
@@ -194,16 +197,83 @@ export async function refresh(full = true): Promise<void> {
     git.incoming = new Set(lg.incoming)
     git.compareAhead = lg.ahead
     git.compareBehind = lg.behind
-    git.more = lg.commits.length >= git.limit
+    git.more = !hist && lg.commits.length >= git.limit
     const g = buildGraph(lg.commits)
     git.rows = g.rows
     git.lanes = g.lanes
-    if (git.selected !== WIP && !lg.commits.some((c) => c.hash === git.selected)) select(WIP)
+    if (hist) {
+      if (!lg.commits.some((c) => c.hash === git.selected)) void select(lg.commits[0]?.hash ?? WIP)
+    } else if (git.selected !== WIP && !lg.commits.some((c) => c.hash === git.selected)) select(WIP)
   } catch (e) {
     toast(e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e), 'error')
   } finally {
     if (my === seq) git.loading = false
   }
+}
+
+interface LogData {
+  commits: Commit[]
+  head: string | null
+  compare: string | null
+  outgoing: string[]
+  incoming: string[]
+  ahead: number
+  behind: number
+}
+
+/** file history as a straight list (each commit's "parent" = the next older one that touched the file) */
+async function historyLog(abs: string): Promise<LogData> {
+  const r = (await window.api.git.fileHistory(P(), abs)) as unknown as {
+    rel: string
+    entries: (Commit & { path: string; from?: string; x: string })[]
+  }
+  const h = git.history
+  if (h && h.abs === abs) {
+    h.rel = r.rel
+    h.at = Object.fromEntries(r.entries.map((e) => [e.hash, { path: e.path, from: e.from, x: e.x }]))
+  }
+  const commits = r.entries.map((e, i) => ({
+    hash: e.hash, author: e.author, email: e.email, time: e.time, subject: e.subject,
+    parents: r.entries[i + 1] ? [r.entries[i + 1].hash] : []
+  }))
+  return { commits, head: git.head, compare: null, outgoing: [], incoming: [], ahead: 0, behind: 0 }
+}
+
+/** IntelliJ "Show History" for one file (Git view lists only the commits that touched it). */
+export function showFileHistory(abs: string): void {
+  if (!store.project) return
+  git.history = { abs, rel: '', at: {} }
+  git.selected = ''
+  git.detail = null
+  git.diff = null
+  showGitView()
+  void refresh()
+}
+
+export function closeFileHistory(): void {
+  git.history = null
+  git.diff = null
+  void refresh().then(() => select(WIP))
+}
+
+/** From the editor's annotation: open the commit in the Git view with this file's change shown. */
+export async function showCommitFile(hash: string, abs: string): Promise<void> {
+  if (!store.project) return
+  showGitView()
+  if (git.history) {
+    git.history = null
+    await refresh()
+  }
+  await select(hash)
+  const d = git.detail as CommitDetail | null
+  if (!d || d.hash !== hash) return
+  const slash = (s: string): string => s.replace(/\\/g, '/')
+  const root = slash(git.status?.root ?? store.project.path).replace(/\/$/, '')
+  const a = slash(abs)
+  const rel = a.toLowerCase().startsWith(root.toLowerCase() + '/') ? a.slice(root.length + 1) : a
+  const name = rel.split('/').pop()
+  const f = d.files.find((x) => x.path === rel) ?? d.files.find((x) => x.path.split('/').pop() === name)
+  if (f) openCommitDiff(d, f)
 }
 
 export function loadMore(): void {
@@ -292,7 +362,11 @@ export async function select(hash: string): Promise<void> {
   if (hash === WIP) return
   try {
     const d = (await window.api.git.commit(P(), hash)) as unknown as CommitDetail
-    if (git.selected === hash) git.detail = d
+    if (git.selected !== hash) return
+    git.detail = d
+    // file history: show that file's change in the picked commit
+    const at = git.history?.at[hash]
+    if (at) openCommitDiff(d, d.files.find((f) => f.path === at.path) ?? { path: at.path, from: at.from, x: at.x, y: ' ' })
   } catch {
     /* toast via event */
   }
@@ -595,6 +669,44 @@ export async function hunkAction(index: number, header: string, action: 'stage' 
 되돌릴 수 없습니다.`, '버리기', true))) return
   await op(null, () => window.api.git.applyHunk(P(), JSON.parse(JSON.stringify(d.spec)), diffPrefs.context, index, header, action))
   git.diffVersion++
+}
+
+/** Stage / unstage / discard only the picked lines of one hunk (indexes into the hunk body). */
+export async function linesAction(index: number, header: string, picked: number[], action: 'stage' | 'unstage' | 'discard'): Promise<void> {
+  const d = git.diff
+  if (!d || !picked.length) return
+  if (action === 'discard' && !(await confirmSheet('선택한 줄 버리기', `${d.path} 에서 고른 ${picked.length}줄의 변경을 버릴까요?
+되돌릴 수 없습니다.`, '버리기', true))) return
+  await op(null, () => window.api.git.applyLines(P(), JSON.parse(JSON.stringify(d.spec)), diffPrefs.context, index, header, picked, action))
+  git.diffVersion++
+}
+
+/* ---------------- tags ---------------- */
+
+const tagRemote = (): string | null => (git.remotes.includes('origin') ? 'origin' : git.remotes[0] ?? null)
+
+export async function createTag(target: string): Promise<void> {
+  const r = await promptText('태그 만들기', {
+    message: `${target.length === 40 ? target.slice(0, 7) : target} 에 붙일 태그 이름`,
+    placeholder: '예: v1.2.0',
+    ok: '만들기',
+    check: tagRemote() ? { label: `만든 뒤 ${tagRemote()} 에 푸시`, value: false } : undefined
+  })
+  const name = r?.value.trim()
+  if (!name) return
+  const ok = await op(null, () => window.api.git.createTag(P(), name, target, null), `태그 ${name} 을(를) 만들었습니다`)
+  if (ok !== null && r?.checked) await pushTag(name)
+}
+
+export const pushTag = (name: string | null): Promise<unknown> =>
+  op('Push', () => window.api.git.pushTag(P(), name), name ? `태그 ${name} 을(를) 푸시했습니다` : '모든 태그를 푸시했습니다')
+
+export async function deleteTag(name: string): Promise<void> {
+  const remote = tagRemote()
+  const opts = remote ? ['로컬에서만 삭제', `로컬과 ${remote} 에서 삭제`] : ['삭제']
+  const i = await chooseSheet('태그 삭제', `태그 '${name}' 을(를) 삭제할까요?`, opts)
+  if (i === null) return
+  await op(i === 1 ? 'Push' : null, () => window.api.git.deleteTag(P(), name, i === 1 ? remote : null), `태그 ${name} 을(를) 삭제했습니다`)
 }
 
 /* ---------------- branch popup helpers (IntelliJ style) ---------------- */

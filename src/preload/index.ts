@@ -185,7 +185,15 @@ const api = {
     reset: (p: string, hash: string, mode: 'soft' | 'mixed' | 'hard') => invoke('git:reset', p, hash, mode),
     revert: (p: string, hash: string) => invoke('git:revert', p, hash),
     cherryPick: (p: string, hash: string) => invoke('git:cherryPick', p, hash),
-    init: (p: string) => invoke('git:init', p)
+    init: (p: string) => invoke('git:init', p),
+    /** per-line author / commit of a file (contents = editor text, unsaved edits included) */
+    blame: (p: string, path: string, contents: string | null) => dbInvoke<Obj>('git:blame', p, path, contents),
+    fileHistory: (p: string, path: string) => dbInvoke<Obj>('git:fileHistory', p, path),
+    applyLines: (p: string, spec: unknown, context: number, index: number, header: string, picked: number[], action: 'stage' | 'unstage' | 'discard') =>
+      invoke('git:applyLines', p, spec, context, index, header, picked, action),
+    createTag: (p: string, name: string, target: string, message: string | null) => invoke('git:createTag', p, name, target, message),
+    deleteTag: (p: string, name: string, remote: string | null) => invoke('git:deleteTag', p, name, remote),
+    pushTag: (p: string, name: string | null) => invoke<string>('git:pushTag', p, name)
   },
   /** Database connections and queries (errors come back as rejected promises, without an IDE toast) */
   db: {

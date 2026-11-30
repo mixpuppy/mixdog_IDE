@@ -4,7 +4,7 @@
  * old/new line numbers, syntax colors, and per-hunk stage / unstage / discard.
  */
 import { ref, watch, computed } from 'vue'
-import { git, diffPrefs, hunkAction } from '../../git'
+import { git, diffPrefs, hunkAction, linesAction } from '../../git'
 import { monaco, languageOf } from '../../monaco'
 import { store } from '../../store'
 
@@ -96,7 +96,8 @@ async function load(): Promise<void> {
     await colorize(r.hunks, d.path)
     if (my !== seq) return
     hunks.value = r.hunks
-    note.value = r.binary ? '바이너리 파일은 비교할 수 없습니다' : !r.hunks.length ? (diffPrefs.ignoreWs ? '공백 말고는 바뀐 내용이 없습니다' : '바뀐 내용이 없습니다') : null
+    picked.value = {}
+    note.value = r.binary ? '바이너리 파일은 비교할 수 없습니다' : !r.hunks.length && d.from && d.from !== d.path ? `이름만 바뀌었습니다: ${d.from} → ${d.path}` : !r.hunks.length ? (diffPrefs.ignoreWs ? '공백 말고는 바뀐 내용이 없습니다' : '바뀐 내용이 없습니다') : null
   } catch {
     if (my === seq) {
       hunks.value = []
@@ -112,6 +113,40 @@ watch(() => [git.diff, git.diffVersion, diffPrefs.context, diffPrefs.ignoreWs], 
 /** which hunk buttons apply to this diff */
 const kind = computed(() => git.diff?.spec.kind)
 const canHunk = computed(() => !diffPrefs.ignoreWs && kind.value !== 'commit')
+
+/* ---- line picking (Sourcetree "선택한 줄"): click changed lines, Shift+click for a range ---- */
+const picked = ref<Record<number, number[]>>({})
+let anchor: { hunk: number; line: number } | null = null
+function toggleLine(e: MouseEvent, hi: number, li: number): void {
+  if (!canHunk.value) return
+  const l = hunks.value[hi]?.lines[li]
+  if (!l || (l.kind !== '+' && l.kind !== '-')) return
+  // dragging over the code to copy text is not a pick
+  if (window.getSelection()?.toString()) return
+  const cur = new Set(picked.value[hi] ?? [])
+  if (e.shiftKey && anchor && anchor.hunk === hi) {
+    const [a, b] = anchor.line < li ? [anchor.line, li] : [li, anchor.line]
+    const on = !cur.has(li)
+    for (let i = a; i <= b; i++) {
+      const k = hunks.value[hi].lines[i].kind
+      if (k === '+' || k === '-') {
+        if (on) cur.add(i)
+        else cur.delete(i)
+      }
+    }
+  } else if (cur.has(li)) cur.delete(li)
+  else cur.add(li)
+  anchor = { hunk: hi, line: li }
+  picked.value = { ...picked.value, [hi]: [...cur].sort((x, y) => x - y) }
+}
+const pickedIn = (hi: number): number[] => picked.value[hi] ?? []
+const isPicked = (hi: number, li: number): boolean => pickedIn(hi).includes(li)
+function doLines(hi: number, h: Hunk, action: 'stage' | 'unstage' | 'discard'): void {
+  void linesAction(hi, h.header, pickedIn(hi), action)
+}
+function clearPick(hi: number): void {
+  picked.value = { ...picked.value, [hi]: [] }
+}
 
 const counts = (h: Hunk): string => {
   const a = h.lines.filter((l) => l.kind === '+').length
@@ -134,7 +169,15 @@ const span = (h: Hunk): string => {
         <span class="cnt">{{ counts(h) }}</span>
         <span class="range">{{ h.range }}</span>
         <div class="spacer" />
-        <template v-if="canHunk">
+        <template v-if="canHunk && pickedIn(i).length">
+          <span class="picked">{{ pickedIn(i).length }}줄 선택</span>
+          <button v-if="kind === 'unstaged' || kind === 'untracked'" class="hbtn" @click="doLines(i, h, 'stage')">선택 줄 스테이지</button>
+          <button v-if="kind === 'staged'" class="hbtn" @click="doLines(i, h, 'unstage')">선택 줄 내리기</button>
+          <button v-if="kind === 'unstaged'" class="hbtn danger" @click="doLines(i, h, 'discard')">선택 줄 버리기</button>
+          <button class="hbtn ghost" title="선택 해제" @click="clearPick(i)">✕</button>
+        </template>
+        <template v-else-if="canHunk">
+          <span class="tip" title="Shift+클릭: 범위 선택">줄을 눌러 골라 올리기</span>
           <button v-if="kind === 'unstaged' || kind === 'untracked'" class="hbtn" @click="hunkAction(i, h.header, 'stage')">코드뭉치 스테이지에 올리기</button>
           <button v-if="kind === 'staged'" class="hbtn" @click="hunkAction(i, h.header, 'unstage')">코드뭉치 스테이지에서 내리기</button>
           <button v-if="kind === 'unstaged'" class="hbtn danger" @click="hunkAction(i, h.header, 'discard')">버리기</button>
@@ -144,10 +187,15 @@ const span = (h: Hunk): string => {
       <div class="scrollx">
       <table class="code">
         <tbody>
-          <tr v-for="(l, j) in h.lines" :key="j" :class="'k' + (l.kind === '+' ? 'add' : l.kind === '-' ? 'del' : l.kind === '\\' ? 'eof' : 'ctx')">
+          <tr
+            v-for="(l, j) in h.lines"
+            :key="j"
+            :class="['k' + (l.kind === '+' ? 'add' : l.kind === '-' ? 'del' : l.kind === '\\' ? 'eof' : 'ctx'), { pickable: canHunk && (l.kind === '+' || l.kind === '-'), pick: isPicked(i, j) }]"
+            @click="toggleLine($event, i, j)"
+          >
             <td class="ln">{{ l.old ?? '' }}</td>
             <td class="ln">{{ l.new ?? '' }}</td>
-            <td class="sign">{{ l.kind === '\\' ? '' : l.kind }}</td>
+            <td class="sign">{{ l.kind === '\\' ? '' : isPicked(i, j) ? '✓' : l.kind }}</td>
             <!-- eslint-disable-next-line vue/no-v-html : escaped text or Monaco tokenizer output -->
             <td class="txt" v-html="l.html || '&nbsp;'" />
           </tr>
@@ -181,10 +229,11 @@ const span = (h: Hunk): string => {
 }
 .hhead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 8px 0 12px;
+  gap: 4px 10px;
+  min-height: 32px;
+  padding: 4px 8px 4px 12px;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
   user-select: none;
@@ -223,6 +272,37 @@ const span = (h: Hunk): string => {
 .hbtn.danger:hover {
   background: var(--red);
   border-color: var(--red);
+}
+.picked {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+}
+.tip {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.hbtn.ghost {
+  padding: 0 7px;
+}
+.pickable {
+  cursor: pointer;
+}
+.pickable:hover .sign {
+  color: var(--accent);
+}
+tr.pick {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+tr.pick .sign {
+  color: var(--accent);
+  font-weight: 700;
+}
+.kadd.pick {
+  background: rgba(46, 160, 67, 0.32);
+}
+.kdel.pick {
+  background: rgba(248, 81, 73, 0.3);
 }
 .off {
   font-size: 11.5px;

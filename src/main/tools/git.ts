@@ -9,7 +9,7 @@
  */
 import { execFile, spawn } from 'child_process'
 import { watch, existsSync, statSync, readFileSync, writeFileSync, mkdirSync, type FSWatcher } from 'fs'
-import { join, isAbsolute, resolve, dirname } from 'path'
+import { join, isAbsolute, resolve, dirname, relative } from 'path'
 import { shell } from 'electron'
 import { publish } from '../core/events'
 import { allWindows } from '../core/windows'
@@ -823,4 +823,193 @@ export async function checkoutSide(projectPath: string, path: string, side: 'our
   await git(root, ['checkout', `--${side}`, '--', path])
   await git(root, ['add', '--', path])
   publish('git.conflict.resolved', { path, side }, source)
+}
+
+/* ---------------- annotate (blame) ---------------- */
+
+export interface BlameCommit {
+  hash: string
+  author: string
+  email: string
+  time: number
+  summary: string
+}
+export interface BlameResult {
+  /** per line (0-based): commit hash; '0000…' = not committed yet */
+  lines: string[]
+  commits: Record<string, BlameCommit>
+}
+
+/** path relative to the repository root, forward slashes */
+function relPath(root: string, path: string): string {
+  return (isAbsolute(path) ? relative(root, path) : path).split('\\').join('/')
+}
+
+/**
+ * IntelliJ "Annotate with Git Blame". `contents` = the editor's text (unsaved edits included), so
+ * line numbers match what is on screen; changed lines come back as "not committed yet".
+ */
+export async function blame(projectPath: string, path: string, contents: string | null): Promise<BlameResult> {
+  const root = await needRoot(projectPath)
+  const rel = relPath(root, path)
+  const args = ['blame', '--porcelain', ...(contents !== null ? ['--contents', '-'] : []), '--', rel]
+  const out = await git(root, args, contents !== null ? { input: contents } : {}).catch((e: Error) => {
+    if (/no such path|no such ref|not tracked|does not exist/i.test(e.message)) throw new GitError('Git 에 커밋된 적 없는 파일입니다')
+    throw e
+  })
+  const commits: Record<string, BlameCommit> = {}
+  const lines: string[] = []
+  let cur: BlameCommit | null = null
+  let final = 0
+  for (const l of out.split('\n')) {
+    if (l.startsWith('\t')) {
+      if (cur) lines[final - 1] = cur.hash
+      continue
+    }
+    const head = l.match(/^([0-9a-f]{40}) \d+ (\d+)/)
+    if (head) {
+      final = Number(head[2])
+      cur = commits[head[1]] ??= { hash: head[1], author: '', email: '', time: 0, summary: '' }
+      continue
+    }
+    if (!cur) continue
+    const sp = l.indexOf(' ')
+    const key = sp < 0 ? l : l.slice(0, sp)
+    const val = sp < 0 ? '' : l.slice(sp + 1)
+    if (key === 'author') cur.author = val
+    else if (key === 'author-mail') cur.email = val.replace(/^<|>$/g, '')
+    else if (key === 'author-time') cur.time = Number(val) * 1000
+    else if (key === 'summary') cur.summary = val
+  }
+  return { lines, commits }
+}
+
+/* ---------------- file history ---------------- */
+
+export interface FileHistoryEntry extends Commit {
+  /** the file's path in that commit (renames are followed) */
+  path: string
+  from?: string
+  x: string
+}
+
+/** IntelliJ "Show History": commits that touched one file, following renames (newest first). */
+export async function fileHistory(projectPath: string, path: string, limit = 500): Promise<{ rel: string; entries: FileHistoryEntry[] }> {
+  const root = await needRoot(projectPath)
+  const rel = relPath(root, path)
+  const fmt = RS + ['%H', '%P', '%an', '%ae', '%at', '%B'].join(US) + US
+  const out = await git(root, ['log', '--follow', '-M', `-n${limit}`, `--format=${fmt}`, '--name-status', '--', rel])
+  const entries: FileHistoryEntry[] = []
+  for (const rec of out.split(RS)) {
+    if (!rec.trim()) continue
+    const [hash, parents, author, email, time, message, rest] = rec.split(US)
+    const st = (rest ?? '').split('\n').map((s) => s.trim()).filter(Boolean).pop() ?? ''
+    const parts = st.split('\t')
+    const x = (parts[0] || 'M')[0]
+    const renamed = (x === 'R' || x === 'C') && parts.length >= 3
+    entries.push({
+      hash, parents: parents ? parents.split(' ') : [], author, email, time: Number(time) * 1000,
+      subject: splitMessage(message ?? '').subject,
+      path: renamed ? parts[2] : parts[1] ?? rel,
+      from: renamed ? parts[1] : undefined,
+      x
+    })
+  }
+  return { rel, entries }
+}
+
+/* ---------------- line staging ---------------- */
+
+/**
+ * Stage / unstage / discard only some lines of one hunk (Sourcetree "선택한 줄").
+ * `picked` = indexes into the hunk's body lines (what the diff view shows under the "@@" line).
+ * Forward (stage): unpicked "-" lines become context, unpicked "+" lines are left out.
+ * Reverse (unstage / discard, applied with -R): unpicked "+" become context, unpicked "-" are left out.
+ */
+export async function applyLines(
+  projectPath: string,
+  spec: DiffSpec,
+  context: number,
+  index: number,
+  headerLine: string,
+  picked: number[],
+  action: 'stage' | 'unstage' | 'discard',
+  source = 'user'
+): Promise<void> {
+  const root = await needRoot(projectPath)
+  const { args, okExit } = diffArgs(spec, context, false)
+  const raw = await git(root, args, { okExit, raw: true })
+  const { header, hunks } = splitHunks(raw)
+  const hunk = hunks[index]
+  const norm = (h: string): string => h.replace(/ @@.*$/, ' @@')
+  if (!hunk || norm(Buffer.from(hunk[0], 'latin1').toString('utf-8')) !== norm(headerLine)) {
+    throw new GitError('파일이 그 사이에 바뀌었습니다. 새로고침 후 다시 시도하세요.')
+  }
+  const pick = new Set(picked)
+  const reverse = action !== 'stage'
+  const body: string[] = []
+  let kept = true // whether the line before a "\ No newline" marker made it into the patch
+  let changes = 0
+  hunk.slice(1).forEach((l, i) => {
+    const k = l[0]
+    if (k === '\\') {
+      if (kept) body.push(l)
+      return
+    }
+    if (k === '+' || k === '-') {
+      if (pick.has(i)) {
+        body.push(l)
+        changes++
+        kept = true
+      } else if ((k === '-' && !reverse) || (k === '+' && reverse)) {
+        body.push(' ' + l.slice(1)) // stays as it is: context
+        kept = true
+      } else kept = false // not part of this change at all
+      return
+    }
+    body.push(l)
+    kept = true
+  })
+  if (!changes) throw new GitError('선택한 줄에 변경이 없습니다')
+  const m = hunk[0].match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+  const oldN = body.filter((l) => l[0] === ' ' || l[0] === '-').length
+  const newN = body.filter((l) => l[0] === ' ' || l[0] === '+').length
+  const head = `@@ -${m?.[1] ?? 1},${oldN} +${m?.[2] ?? 1},${newN} @@`
+  const patch = [...header, head, ...body].join('\n') + '\n'
+  const applyArgs =
+    action === 'stage' ? ['apply', '--cached', '--recount', '--whitespace=nowarn', '-'] :
+    action === 'unstage' ? ['apply', '--cached', '-R', '--recount', '--whitespace=nowarn', '-'] :
+    ['apply', '-R', '--recount', '--whitespace=nowarn', '-']
+  await git(root, applyArgs, { input: patch, raw: true })
+  publish(`git.lines.${action}`, { path: spec.path, hunk: headerLine, lines: changes }, source)
+}
+
+/* ---------------- tags ---------------- */
+
+/** Lightweight tag, or annotated when a message is given. */
+export async function createTag(projectPath: string, name: string, target: string, message: string | null, source = 'user'): Promise<void> {
+  const root = await needRoot(projectPath)
+  await git(root, ['check-ref-format', `refs/tags/${name}`]).catch(() => {
+    throw new GitError(`태그 이름으로 쓸 수 없습니다: ${name}`)
+  })
+  await git(root, message ? ['tag', '-a', name, '-m', message, target] : ['tag', name, target])
+  publish('git.tag.create', { name, target, annotated: !!message }, source)
+}
+
+/** Delete the local tag, and the remote one too when `remote` is given. */
+export async function deleteTag(projectPath: string, name: string, remote: string | null, source = 'user'): Promise<void> {
+  const root = await needRoot(projectPath)
+  if (remote) await gitRemote(root, ['push', '--progress', remote, `:refs/tags/${name}`], 'push', source)
+  await git(root, ['tag', '-d', name])
+  publish('git.tag.delete', { name, remote }, source)
+}
+
+/** Push one tag (or every tag when name is null). */
+export async function pushTag(projectPath: string, name: string | null, source = 'user'): Promise<string> {
+  const root = await needRoot(projectPath)
+  const { remotes } = await refs(projectPath)
+  if (!remotes.length) throw new GitError('원격 저장소(remote)가 없습니다')
+  const remote = remotes.includes('origin') ? 'origin' : remotes[0]
+  publish('git.tag.push', { name, remote }, source)
+  return gitRemote(root, ['push', '--progress', remote, name ? `refs/tags/${name}` : '--tags'], 'push', source)
 }

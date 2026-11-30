@@ -221,6 +221,14 @@ handle('git:reset', async (p: string, hash: string, mode: 'soft' | 'mixed' | 'ha
 handle('git:revert', async (p: string, hash: string) => G.revert(p, hash))
 handle('git:cherryPick', async (p: string, hash: string) => G.cherryPick(p, hash))
 handle('git:init', async (p: string) => G.init(p))
+dbHandle('git:blame', async (p: string, path: string, contents: string | null) => G.blame(p, path, contents))
+dbHandle('git:fileHistory', async (p: string, path: string) => G.fileHistory(p, path))
+handle('git:applyLines', async (p: string, spec: G.DiffSpec, context: number, index: number, header: string, picked: number[], action: 'stage' | 'unstage' | 'discard') =>
+  G.applyLines(p, spec, context, index, header, picked, action)
+)
+handle('git:createTag', async (p: string, name: string, target: string, message: string | null) => G.createTag(p, name, target, message))
+handle('git:deleteTag', async (p: string, name: string, remote: string | null) => G.deleteTag(p, name, remote))
+handle('git:pushTag', async (p: string, name: string | null) => G.pushTag(p, name))
 
 /* ---------- Database ---------- */
 /**

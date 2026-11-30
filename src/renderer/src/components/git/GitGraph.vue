@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Commit graph (GitKraken style): lanes, ref pills, subject, author, date. */
 import { computed, ref, watch, nextTick } from 'vue'
-import { git, WIP, select, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, type GraphRow, type RefInfo } from '../../git'
+import { git, WIP, select, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
 import { openMenu, type MenuItem } from '../../ui'
 import { toast } from '../../ide'
 
@@ -80,6 +80,7 @@ function rowMenu(e: MouseEvent, row: GraphRow): void {
     { label: `여기서 새 브랜치…`, action: () => newBranch(h) },
     { label: `이 커밋으로 체크아웃 (detached)`, action: () => checkout(h) },
     ...locals.map((r) => ({ label: `${r.name} 을(를) 현재 브랜치에 병합`, action: () => merge(r.name) })),
+    { label: '여기에 태그 만들기…', action: () => createTag(h) },
     { label: '현재 브랜치에 체리픽', action: () => cherryPick(h), sep: true },
     { label: '이 커밋 되돌리기 (revert)', action: () => revert(h) },
     { label: `여기로 Reset — soft`, action: () => reset(h, 'soft'), sep: true },
@@ -96,7 +97,14 @@ function rowMenu(e: MouseEvent, row: GraphRow): void {
 }
 
 function pillMenu(e: MouseEvent, r: RefInfo): void {
-  if (r.kind === 'tag') return
+  if (r.kind === 'tag') {
+    openMenu(e, [
+      { label: `태그 ${r.name} 푸시`, action: () => pushTag(r.name) },
+      { label: `${r.name} 에서 새 브랜치…`, action: () => newBranch(r.name) },
+      { label: `태그 ${r.name} 삭제…`, action: () => deleteTag(r.name), danger: true, sep: true }
+    ])
+    return
+  }
   openMenu(e, [
     { label: `${r.name} 체크아웃`, action: () => checkout(r.name), disabled: r.current },
     { label: `${r.name} 을(를) 현재 브랜치에 병합`, action: () => merge(r.name), disabled: r.current },
@@ -118,7 +126,7 @@ watch(
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
   e.preventDefault()
-  const ids = [WIP, ...git.rows.map((r) => r.commit.hash)]
+  const ids = [...(git.history ? [] : [WIP]), ...git.rows.map((r) => r.commit.hash)]
   const i = ids.indexOf(git.selected)
   const n = Math.min(ids.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))
   if (n !== i) select(ids[n])
@@ -135,7 +143,14 @@ function onKey(e: KeyboardEvent): void {
       <span class="c-hash hc"><i class="rz left" title="드래그: 폭 조절" @mousedown.prevent.stop="resizeCol($event, 'hash')" />해시</span>
     </div>
 
-    <div class="row wip" :class="{ on: git.selected === WIP }" :data-hash="WIP" @click="select(WIP)">
+    <div v-if="git.history" class="hist-bar">
+      <span class="hist-t">파일 히스토리</span>
+      <span class="hist-p" :title="git.history.rel">{{ git.history.rel || '불러오는 중…' }}</span>
+      <span class="hist-n">{{ git.rows.length }}개 커밋</span>
+      <button class="hist-x" title="전체 그래프로 돌아가기" @click="closeFileHistory">✕ 닫기</button>
+    </div>
+
+    <div v-if="!git.history" class="row wip" :class="{ on: git.selected === WIP }" :data-hash="WIP" @click="select(WIP)">
       <svg class="c-graph" :width="graphW" :height="H">
         <path v-if="headRow" :d="`M${x(headRow.col)} ${mid}L${x(headRow.col)} ${H}`" stroke="var(--text-faint)" stroke-dasharray="3 3" stroke-width="2" fill="none" />
         <circle :cx="x(headRow?.col ?? 0)" :cy="mid" r="6" fill="var(--surface)" stroke="var(--text-faint)" stroke-width="2" stroke-dasharray="3 2" />
@@ -191,11 +206,53 @@ function onKey(e: KeyboardEvent): void {
     </div>
 
     <button v-if="git.more" class="more" @click="loadMore">이전 커밋 더 보기…</button>
-    <div v-if="!git.rows.length && !git.loading" class="empty">아직 커밋이 없습니다</div>
+    <div v-if="!git.rows.length && !git.loading" class="empty">{{ git.history ? '이 파일을 바꾼 커밋이 없습니다' : '아직 커밋이 없습니다' }}</div>
   </div>
 </template>
 
 <style scoped>
+.hist-bar {
+  position: sticky;
+  top: 26px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px 0 12px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.hist-t {
+  font-weight: 700;
+  color: var(--accent);
+}
+.hist-p {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-code);
+  font-size: 12px;
+  direction: rtl;
+  text-align: left;
+}
+.hist-n {
+  color: var(--text-faint);
+  font-size: 11.5px;
+}
+.hist-x {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+}
+.hist-x:hover {
+  background: var(--hover);
+}
 .graph {
   flex: 1;
   min-height: 0;

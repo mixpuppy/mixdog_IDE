@@ -9,6 +9,10 @@ import { store, saveActive, closeTab, tabsOf } from '../store'
 import { sendSelectionToClaude } from '../ai'
 import { openMenu } from '../ui'
 import { dbg, canBreak, toggleBreakpoint, bpAt, editCondition, setEnabled, removeBreakpoint, trackEdits, resume, stepOver, stepInto, stepOut } from '../debug'
+import { annotate, isAnnotated, toggleAnnotate, closeAnnotate, annotateEdited, labelAt, ageClass, LABEL_W, commitAt, showBlameTip, hideBlameTip } from '../blame'
+
+const openHistory = (path: string): void => void import('../git').then((m) => m.showFileHistory(path))
+const openCommitFile = (hash: string, path: string): void => void import('../git').then((m) => m.showCommitFile(hash, path))
 
 const props = defineProps<{ groupId: number }>()
 const group = computed(() => store.groups.find((g) => g.id === props.groupId))
@@ -45,6 +49,7 @@ function show(path: string | null): void {
   editor.setModel(doc?.model ?? null)
   // breakpoint gutter only for Java / Kotlin
   editor.updateOptions({ glyphMargin: canBreak(path) })
+  applyAnnotation()
   if (doc) {
     const v = (path && views.get(path)) ?? doc.viewState
     if (v) editor.restoreViewState(v)
@@ -53,6 +58,57 @@ function show(path: string | null): void {
       editor.focus()
     }
   }
+}
+
+/* ---- Git annotate: date + author next to the line numbers, age strip, hover card ---- */
+let blameDeco: monaco.editor.IEditorDecorationsCollection | null = null
+function applyAnnotation(): void {
+  if (!editor) return
+  const p = shownPath
+  const on = isAnnotated(p)
+  editor.getDomNode()?.classList.toggle('mixdog-blame', on)
+  if (!on || !p) {
+    editor.updateOptions({ lineNumbers: 'on', lineNumbersMinChars: 5 })
+    blameDeco?.clear()
+    return
+  }
+  const model = editor.getModel()
+  const digits = String(model?.getLineCount() ?? 1).length
+  editor.updateOptions({
+    lineNumbers: (n: number) => `${labelAt(p, n)}  ${String(n).padStart(digits)}`,
+    lineNumbersMinChars: LABEL_W + digits + 3
+  })
+  const decos: monaco.editor.IModelDeltaDecoration[] = []
+  const count = model?.getLineCount() ?? 0
+  for (let n = 1; n <= count; n++) {
+    const cls = ageClass(p, n)
+    if (cls) decos.push({ range: new monaco.Range(n, 1, n, 1), options: { linesDecorationsClassName: cls } })
+  }
+  if (blameDeco) blameDeco.set(decos)
+  else blameDeco = editor.createDecorationsCollection(decos)
+}
+watch(() => annotate.version, applyAnnotation)
+
+function gutterMenu(ev: MouseEvent, path: string, line: number): void {
+  const c = isAnnotated(path) ? commitAt(path, line) : null
+  openMenu(
+    ev,
+    isAnnotated(path)
+      ? [
+          ...(c
+            ? [
+                { label: `이 커밋에서 바뀐 내용 보기 (${c.hash.slice(0, 7)})`, action: () => openCommitFile(c.hash, path) },
+                { label: '커밋 해시 복사', action: () => void navigator.clipboard.writeText(c.hash) }
+              ]
+            : []),
+          { label: '파일 히스토리', action: () => openHistory(path), sep: !!c },
+          { label: 'Annotate 닫기', action: () => closeAnnotate(path), sep: true }
+        ]
+      : [
+          { label: 'Annotate (줄별 작성자·날짜 보기)', action: () => toggleAnnotate(path) },
+          { label: '파일 히스토리', action: () => openHistory(path) }
+        ]
+  )
 }
 
 onMounted(() => {
@@ -137,6 +193,47 @@ onMounted(() => {
     if (e.event.rightButton) return
     toggleBreakpoint(shownPath, e.target.position.lineNumber)
   })
+  // line numbers: Git annotate (click = the commit, right click = menu, hover = commit card)
+  const LN = monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS
+  editor.onMouseMove((e) => {
+    const c = e.target.type === LN && e.target.position && shownPath && isAnnotated(shownPath) ? commitAt(shownPath, e.target.position.lineNumber) : null
+    if (c) showBlameTip(e.event.browserEvent.clientX, e.event.browserEvent.clientY, c)
+    else hideBlameTip()
+  })
+  editor.onMouseLeave(() => hideBlameTip())
+  editor.onMouseDown((e) => {
+    if (e.target.type !== LN || !e.target.position || !shownPath || !isAnnotated(shownPath) || e.event.rightButton) return
+    const c = commitAt(shownPath, e.target.position.lineNumber)
+    if (!c) return
+    hideBlameTip()
+    openCommitFile(c.hash, shownPath)
+  })
+  editor.onContextMenu((e) => {
+    if (e.target.type !== LN || !e.target.position || !shownPath) return
+    e.event.preventDefault()
+    e.event.stopPropagation()
+    hideBlameTip()
+    gutterMenu(e.event.browserEvent, shownPath, e.target.position.lineNumber)
+  })
+  editor.addAction({
+    id: 'mixdog.git.annotate',
+    label: 'Git: Annotate (줄별 작성자·날짜 보기 / 닫기)',
+    contextMenuGroupId: '9_git',
+    contextMenuOrder: 1,
+    run: () => {
+      if (shownPath) toggleAnnotate(shownPath)
+    }
+  })
+  editor.addAction({
+    id: 'mixdog.git.history',
+    label: 'Git: 파일 히스토리',
+    contextMenuGroupId: '9_git',
+    contextMenuOrder: 2,
+    run: () => {
+      if (shownPath) openHistory(shownPath)
+    }
+  })
+
   editor.onContextMenu((e) => {
     if (e.target.type !== GLYPH || !e.target.position || !shownPath || !canBreak(shownPath)) return
     const path = shownPath
@@ -171,6 +268,7 @@ onMounted(() => {
   editor.onDidChangeModelContent((e) => {
     if (!shownPath) return
     syncDirty(shownPath)
+    annotateEdited(shownPath)
     const m = editor?.getModel()
     if (m && canBreak(shownPath)) trackEdits(m)
     if (externalReload.active) return // disk reload (Claude / git), already logged as file.changed

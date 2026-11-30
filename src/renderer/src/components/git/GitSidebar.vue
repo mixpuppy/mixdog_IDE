@@ -2,7 +2,7 @@
 /** Left panel of the Git view: local / remote branches, tags, stashes (GitKraken's left column). */
 import { computed, ref } from 'vue'
 import Icon from '../Icon.vue'
-import { git, select, checkout, merge, newBranch, deleteBranch, stashAction, refresh, push, pull, type RefInfo } from '../../git'
+import { git, select, checkout, merge, newBranch, deleteBranch, stashAction, refresh, push, pull, pushTag, deleteTag, type RefInfo } from '../../git'
 import { store } from '../../store'
 import { openMenu } from '../../ui'
 
@@ -24,7 +24,23 @@ const remotes = computed(() => {
 function showInGraph(r: { hash: string }): void {
   store.mainView = 'git'
   git.diff = null
+  // file history lists only that file's commits: back to the full graph first
+  if (git.history) {
+    git.history = null
+    void refresh().then(() => select(r.hash))
+    return
+  }
   select(r.hash)
+}
+
+function tagMenu(e: MouseEvent, r: RefInfo): void {
+  openMenu(e, [
+    { label: '그래프에서 보기', action: () => showInGraph(r) },
+    { label: '이 태그 푸시', action: () => pushTag(r.name) },
+    { label: '모든 태그 푸시', action: () => pushTag(null) },
+    { label: '여기서 새 브랜치…', action: () => newBranch(r.name), sep: true },
+    { label: '태그 삭제…', action: () => deleteTag(r.name), danger: true, sep: true }
+  ])
 }
 
 function branchMenu(e: MouseEvent, r: RefInfo): void {
@@ -116,7 +132,7 @@ function stashMenu(e: MouseEvent, index: number): void {
           <Icon :name="open.tag ? 'chevronDown' : 'chevronRight'" :size="12" /> 태그 <span class="n">{{ tags.length }}</span>
         </div>
         <template v-if="open.tag">
-          <div v-for="r in tags" :key="r.ref" class="item" @click="showInGraph(r)">
+          <div v-for="r in tags" :key="r.ref" class="item" @click="showInGraph(r)" @contextmenu.prevent="tagMenu($event, r)">
             <span class="mark" />
             <span class="name">{{ r.name }}</span>
           </div>

@@ -134,8 +134,15 @@ function startResize(e: MouseEvent): void {
 
       <div class="body">
         <div class="center-col">
-          <GitDiff v-if="git.diff" />
-          <GitGraph v-else />
+          <!-- file history: the commit list stays on top, the file's change below -->
+          <template v-if="git.history">
+            <GitGraph :class="{ 'hist-list': !!git.diff }" />
+            <GitDiff v-if="git.diff" />
+          </template>
+          <template v-else>
+            <GitDiff v-if="git.diff" />
+            <GitGraph v-else />
+          </template>
         </div>
         <div class="panel" :style="panelStyle">
           <div class="resizer" @mousedown.prevent="startResize" />
@@ -344,6 +351,10 @@ function startResize(e: MouseEvent): void {
   min-width: 0;
   display: flex;
   flex-direction: column;
+}
+.hist-list {
+  flex: 0 0 34%;
+  border-bottom: 1px solid var(--border-strong);
 }
 .panel {
   position: relative;

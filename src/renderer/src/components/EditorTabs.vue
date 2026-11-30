@@ -47,7 +47,9 @@ function menu(e: MouseEvent, path: string): void {
     ...(store.groups.length > 1 ? [{ label: '분할 해제 (창 하나로 합치기)', action: () => unsplit(), sep: true }] : []),
     { label: '탐색기에서 열기', hint: '파일 위치', action: () => reveal(path), sep: true },
     ...(/\.(java|kt)$/i.test(path) ? [{ label: 'class 파일 위치 열기', hint: '컴파일 결과', action: () => revealClass(path) }] : []),
-    { label: '경로 복사', action: () => void navigator.clipboard.writeText(path) }
+    { label: '경로 복사', action: () => void navigator.clipboard.writeText(path) },
+    { label: 'Git: Annotate (줄별 작성자·날짜)', action: () => void import('../blame').then((m) => m.toggleAnnotate(path)), sep: true },
+    { label: 'Git: 파일 히스토리', action: () => void import('../git').then((m) => m.showFileHistory(path)) }
   ]
   openMenu(e, items)
 }
