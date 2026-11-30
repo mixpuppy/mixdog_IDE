@@ -161,6 +161,7 @@ const api = {
     refs: (p: string) => invoke<Obj>('git:refs', p),
     log: (p: string, limit?: number, scope?: 'all' | 'current', compare?: string | null) => invoke<Obj>('git:log', p, limit, scope, compare),
     commit: (p: string, hash: string) => invoke<Obj>('git:commit', p, hash),
+    commits: (p: string, hashes: string[]) => invoke<Obj>('git:commits', p, hashes),
     fileAt: (p: string, rev: string, path: string) => invoke<{ text: string | null; binary: boolean }>('git:fileAt', p, rev, path),
     diffText: (p: string, spec: unknown, context: number, ignoreWs: boolean) => invoke<string>('git:diffText', p, spec, context, ignoreWs),
     applyHunk: (p: string, spec: unknown, context: number, index: number, header: string, action: 'stage' | 'unstage' | 'discard') =>

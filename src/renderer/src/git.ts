@@ -52,6 +52,17 @@ export interface Commit {
   time: number
   subject: string
 }
+export interface RangeFile extends FileChange {
+  base: string
+  head: string
+  commits: string[]
+}
+export interface CombinedChanges {
+  key: string
+  /** newest first */
+  commits: { hash: string; subject: string; author: string; time: number }[]
+  files: RangeFile[]
+}
 export interface CommitDetail extends Commit {
   body: string
   committer: string
@@ -134,6 +145,9 @@ export const git = reactive({
   more: false,
   selected: WIP as string,
   detail: null as CommitDetail | null,
+  /** Ctrl / Shift click: several commits picked (graph order); their changes shown together */
+  multi: [] as string[],
+  combined: null as CombinedChanges | null,
   diff: null as DiffTarget | null,
   /** label of the running remote/long operation */
   busy: null as string | null,
@@ -356,6 +370,8 @@ export function buildGraph(commits: Commit[]): { rows: GraphRow[]; lanes: number
 /* ---------------- selection / diff ---------------- */
 
 export async function select(hash: string): Promise<void> {
+  git.multi = []
+  git.combined = null
   git.selected = hash
   git.diff = null
   git.detail = null
@@ -369,6 +385,58 @@ export async function select(hash: string): Promise<void> {
     if (at) openCommitDiff(d, d.files.find((f) => f.path === at.path) ?? { path: at.path, from: at.from, x: at.x, y: ' ' })
   } catch {
     /* toast via event */
+  }
+}
+
+/**
+ * Ctrl+click: add / remove a commit · Shift+click: everything between the last picked commit and
+ * this one. Two or more picked → their changes are listed together (IntelliJ).
+ */
+export async function selectMore(hash: string, range: boolean): Promise<void> {
+  if (hash === WIP) return
+  const ids = git.rows.map((r) => r.commit.hash)
+  const cur = git.multi.length ? git.multi.slice() : git.selected && git.selected !== WIP ? [git.selected] : []
+  let next: string[]
+  if (range && git.selected && git.selected !== WIP) {
+    const a = ids.indexOf(git.selected)
+    const b = ids.indexOf(hash)
+    if (a < 0 || b < 0) return void select(hash)
+    next = ids.slice(Math.min(a, b), Math.max(a, b) + 1)
+  } else {
+    next = cur.includes(hash) ? cur.filter((h) => h !== hash) : [...cur, hash]
+    // the anchor for the next Shift+click
+    if (!cur.includes(hash)) git.selected = hash
+    else if (git.selected === hash) git.selected = next[next.length - 1] ?? WIP
+  }
+  next.sort((x, y) => ids.indexOf(x) - ids.indexOf(y))
+  if (next.length <= 1) return void select(next[0] ?? WIP)
+  git.multi = next
+  git.diff = null
+  const key = next.join(',')
+  if (git.combined?.key === key) return
+  git.combined = null
+  try {
+    const r = (await window.api.git.commits(P(), next)) as unknown as Omit<CombinedChanges, 'key'>
+    if (git.multi.join(',') !== key) return
+    git.combined = { key, ...r }
+  } catch {
+    /* toast via event */
+  }
+}
+
+export const isPicked = (hash: string): boolean => (git.multi.length > 1 ? git.multi.includes(hash) : git.selected === hash)
+
+/** a file of several commits: before the first commit that touched it → after the last */
+export function openCombinedDiff(f: RangeFile): void {
+  const c = git.combined
+  if (!c) return
+  git.diff = {
+    path: f.path,
+    from: f.from,
+    left: f.x === 'A' ? null : f.base,
+    right: f.x === 'D' ? null : f.head,
+    title: `커밋 ${c.commits.length}개 · ${f.commits.length}개 커밋에서 변경`,
+    spec: { kind: 'commit', path: f.path, from: f.from, hash: f.head, parent: f.base }
   }
 }
 

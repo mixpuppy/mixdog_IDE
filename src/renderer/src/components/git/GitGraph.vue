@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Commit graph (GitKraken style): lanes, ref pills, subject, author, date. */
 import { computed, ref, watch, nextTick } from 'vue'
-import { git, WIP, select, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
+import { git, WIP, select, selectMore, isPicked, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
 import { openMenu, type MenuItem } from '../../ui'
 import { toast } from '../../ide'
 
@@ -123,6 +123,14 @@ watch(
   }
 )
 
+/** Ctrl+click adds / removes a commit, Shift+click picks a range (changes shown together) */
+function rowClick(e: MouseEvent, hash: string): void {
+  if (git.history) return void select(hash)
+  if (e.ctrlKey || e.metaKey) void selectMore(hash, false)
+  else if (e.shiftKey) void selectMore(hash, true)
+  else void select(hash)
+}
+
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
   e.preventDefault()
@@ -169,9 +177,10 @@ function onKey(e: KeyboardEvent): void {
       v-for="r in git.rows"
       :key="r.commit.hash"
       class="row"
-      :class="{ on: git.selected === r.commit.hash, head: r.commit.hash === git.head }"
+      :class="{ on: isPicked(r.commit.hash), head: r.commit.hash === git.head }"
       :data-hash="r.commit.hash"
-      @click="select(r.commit.hash)"
+      @mousedown="($event.shiftKey || $event.ctrlKey || $event.metaKey) && $event.preventDefault()"
+      @click="rowClick($event, r.commit.hash)"
       @contextmenu="rowMenu($event, r)"
     >
       <svg class="c-graph" :width="graphW" :height="H">

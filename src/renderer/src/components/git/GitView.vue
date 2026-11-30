@@ -6,6 +6,7 @@ import GitGraph from './GitGraph.vue'
 import GitDiff from './GitDiff.vue'
 import GitWip from './GitWip.vue'
 import GitCommitInfo from './GitCommitInfo.vue'
+import GitMultiInfo from './GitMultiInfo.vue'
 import { git, WIP, toggleBranchPopup, setScope, setCompare, refresh, fetchAll, pull, push, forcePush, newBranch, stashPush, stashAction, abort, initRepo } from '../../git'
 import { store } from '../../store'
 import { showMergeRequest } from '../../mr'
@@ -146,7 +147,8 @@ function startResize(e: MouseEvent): void {
         </div>
         <div class="panel" :style="panelStyle">
           <div class="resizer" @mousedown.prevent="startResize" />
-          <GitWip v-if="git.selected === WIP" />
+          <GitMultiInfo v-if="git.multi.length > 1" />
+          <GitWip v-else-if="git.selected === WIP" />
           <GitCommitInfo v-else />
         </div>
       </div>

@@ -178,6 +178,7 @@ handle('git:status', async (p: string) => G.status(p))
 handle('git:refs', async (p: string) => G.refs(p))
 handle('git:log', async (p: string, limit?: number, scope?: 'all' | 'current', compare?: string | null) => G.log(p, limit, scope, compare ?? null))
 handle('git:commit', async (p: string, hash: string) => G.commitDetail(p, hash))
+handle('git:commits', async (p: string, hashes: string[]) => G.commitsChanges(p, hashes))
 handle('git:fileAt', async (p: string, rev: string, path: string) => G.fileAt(p, rev, path))
 handle('git:diffText', async (p: string, spec: G.DiffSpec, context: number, ignoreWs: boolean) => G.diffText(p, spec, context, ignoreWs))
 handle('git:applyHunk', async (p: string, spec: G.DiffSpec, context: number, index: number, header: string, action: 'stage' | 'unstage' | 'discard') =>

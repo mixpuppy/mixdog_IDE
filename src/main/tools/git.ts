@@ -341,6 +341,70 @@ export async function commitDetail(projectPath: string, hash: string): Promise<C
   }
 }
 
+/** a file changed somewhere in several commits, compared from before the first to after the last */
+export interface RangeFile extends FileChange {
+  /** the file before the first selected commit that touched it */
+  base: string
+  /** the last selected commit that touched it */
+  head: string
+  /** selected commits touching it, oldest first */
+  commits: string[]
+}
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+/**
+ * IntelliJ "changes of several commits": every file the picked commits touched, once, with the
+ * change from just before the first commit that touched it to the last one that did.
+ */
+export async function commitsChanges(
+  projectPath: string,
+  hashes: string[]
+): Promise<{ commits: { hash: string; subject: string; author: string; time: number }[]; files: RangeFile[] }> {
+  const root = await needRoot(projectPath)
+  if (!hashes.length) return { commits: [], files: [] }
+  // oldest first (parents before children)
+  const out = await git(root, ['log', '--no-walk', '--topo-order', '--reverse', `--format=%H${US}%P${US}%an${US}%at${US}%s${RS}`, ...hashes])
+  const commits = out
+    .split(RS)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      const [hash, parents, author, time, subject] = s.split(US)
+      return { hash, parents: parents ? parents.split(' ') : [], author, time: Number(time) * 1000, subject }
+    })
+  type Entry = { first: string; last: string; base: string; head: string; path: string; orig: string; commits: string[] }
+  const map = new Map<string, Entry>()
+  const order: Entry[] = []
+  for (const c of commits) {
+    const parent = c.parents[0] ?? EMPTY_TREE
+    const files = parseNameStatus(await git(root, ['diff', '--name-status', '-z', '-M', parent, c.hash]))
+    for (const f of files) {
+      const key = f.x === 'R' && f.from ? f.from : f.path
+      let e = map.get(key)
+      if (!e) {
+        e = { first: f.x, last: f.x, base: parent, head: c.hash, path: f.path, orig: f.x === 'R' && f.from ? f.from : f.path, commits: [] }
+        order.push(e)
+      }
+      e.last = f.x
+      e.head = c.hash
+      e.commits.push(c.hash)
+      if (f.x === 'R' && f.from) map.delete(f.from)
+      e.path = f.path
+      map.set(f.path, e)
+    }
+  }
+  const files: RangeFile[] = []
+  for (const e of order) {
+    const added = e.first === 'A' || (e.first === 'C' && e.orig === e.path)
+    const deleted = e.last === 'D'
+    if (added && deleted) continue // came and went inside the selection
+    const x = added ? 'A' : deleted ? 'D' : e.orig !== e.path ? 'R' : 'M'
+    files.push({ x, y: ' ', path: e.path, ...(x === 'R' ? { from: e.orig } : {}), base: e.base, head: e.head, commits: e.commits })
+  }
+  files.sort((a, b) => a.path.localeCompare(b.path))
+  return { commits: commits.map(({ hash, subject, author, time }) => ({ hash, subject, author, time })).reverse(), files }
+}
+
 export function parseNameStatus(out: string): FileChange[] {
   const p = out.split('\0').filter((s, i, a) => s || i < a.length - 1)
   const files: FileChange[] = []
