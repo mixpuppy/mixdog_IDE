@@ -108,6 +108,20 @@ function createWindow(initialProject: string | null): BrowserWindow {
   const ctx = registerWindow(win, initialProject)
   const wc = win.webContents
   win.once('ready-to-show', () => win.show())
+  // A title change makes Windows paint its own caption (text + bar) over the hidden title bar of a
+  // maximized Mica window, and it stays until the next resize: set the title, then redraw the frame.
+  win.on('page-title-updated', (e, title) => {
+    e.preventDefault()
+    win.setTitle(title)
+    if (process.platform !== 'win32') return
+    setTimeout(() => {
+      if (win.isDestroyed()) return
+      // toggling a window style makes Windows recompute and repaint the frame
+      const r = win.isResizable()
+      win.setResizable(!r)
+      win.setResizable(r)
+    }, 50)
+  })
   win.on('maximize', () => wc.send('window:state', { maximized: true }))
   win.on('unmaximize', () => wc.send('window:state', { maximized: false }))
   win.on('focus', () => {
