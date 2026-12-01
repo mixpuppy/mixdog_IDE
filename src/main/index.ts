@@ -117,9 +117,12 @@ function createWindow(initialProject: string | null): BrowserWindow {
     setTimeout(() => {
       if (win.isDestroyed()) return
       // toggling a window style makes Windows recompute and repaint the frame
+      // (setResizable(false) also drops the maximize box — title-bar double click — so put it back)
       const r = win.isResizable()
+      const m = win.isMaximizable()
       win.setResizable(!r)
       win.setResizable(r)
+      win.setMaximizable(m)
     }, 50)
   })
   win.on('maximize', () => wc.send('window:state', { maximized: true }))
