@@ -655,6 +655,20 @@ export async function cherryPick(hash: string): Promise<void> {
   if (await confirmSheet('체리픽', `${hash.slice(0, 7)} 을(를) 현재 브랜치에 적용합니다.`, '체리픽')) await op(null, () => window.api.git.cherryPick(P(), hash), '체리픽 완료')
 }
 
+/** several commits picked in the graph (graph order = newest first) */
+export async function cherryPickMany(hashes: string[]): Promise<void> {
+  const list = [...hashes].reverse() // oldest first, as they were made
+  const names = list.map((h) => h.slice(0, 7)).join(', ')
+  if (!(await confirmSheet('체리픽', `커밋 ${list.length}개를 오래된 것부터 현재 브랜치에 적용합니다.\n${names}\n(충돌이 나면 거기서 멈추고, 해결한 뒤 계속할 수 있습니다)`, '체리픽'))) return
+  await op(null, () => window.api.git.cherryPick(P(), list), `커밋 ${list.length}개 체리픽 완료`)
+}
+
+export async function revertMany(hashes: string[]): Promise<void> {
+  const names = hashes.map((h) => h.slice(0, 7)).join(', ')
+  if (!(await confirmSheet('커밋 되돌리기 (revert)', `커밋 ${hashes.length}개의 변경을 최신 것부터 취소하는 커밋을 하나씩 만듭니다.\n${names}`, 'Revert'))) return
+  await op(null, () => window.api.git.revert(P(), hashes), `커밋 ${hashes.length}개 Revert 완료`)
+}
+
 export async function initRepo(): Promise<void> {
   await op(null, () => window.api.git.init(P()), 'Git 저장소를 만들었습니다')
 }

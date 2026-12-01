@@ -335,10 +335,12 @@ async function finish(push: boolean): Promise<void> {
     toast(`병합 커밋 ${String(hash).slice(0, 7)}`, 'ok')
     if (push) {
       await window.api.git.push(P(), false)
-      toast(conflictUi.mr ? `MR !${conflictUi.mr.iid} 충돌을 해결해 Push 했습니다` : 'Push 완료', 'ok')
+      if (!conflictUi.mr) toast('Push 완료', 'ok')
     }
+    const m = push ? conflictUi.mr : null
     await refreshGit()
     closeResolver()
+    if (m) void import('../../mr').then((x) => x.mrResolved(m.iid, m.source, m.target))
   } catch (e) {
     error.value = (e as Error).message
   } finally {

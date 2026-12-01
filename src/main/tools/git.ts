@@ -730,17 +730,19 @@ export async function resetTo(projectPath: string, hash: string, mode: 'soft' | 
   publish('git.reset', { hash, mode }, source)
 }
 
-export async function revert(projectPath: string, hash: string, source = 'user'): Promise<void> {
+/** one commit, or several (newest first: each undo applies on top of the later ones) */
+export async function revert(projectPath: string, hash: string | string[], source = 'user'): Promise<void> {
   const root = await needRoot(projectPath)
-  await git(root, ['revert', '--no-edit', hash]).catch((e) => {
+  await git(root, ['revert', '--no-edit', ...(Array.isArray(hash) ? hash : [hash])]).catch((e) => {
     throw conflictError(e)
   })
   publish('git.revert', { hash }, source)
 }
 
-export async function cherryPick(projectPath: string, hash: string, source = 'user'): Promise<void> {
+/** one commit, or several (oldest first, as they were made) */
+export async function cherryPick(projectPath: string, hash: string | string[], source = 'user'): Promise<void> {
   const root = await needRoot(projectPath)
-  await git(root, ['cherry-pick', hash]).catch((e) => {
+  await git(root, ['cherry-pick', ...(Array.isArray(hash) ? hash : [hash])]).catch((e) => {
     throw conflictError(e)
   })
   publish('git.cherryPick', { hash }, source)

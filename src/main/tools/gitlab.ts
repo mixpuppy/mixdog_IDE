@@ -568,13 +568,27 @@ export async function closeMr(projectPath: string, iid: number): Promise<void> {
  * merge the target branch into it, and return the conflicted files. After they are resolved the
  * merge is committed and pushed, and GitLab sees the MR as mergeable.
  */
-export async function prepareMrMerge(projectPath: string, source: string, target: string): Promise<{ branch: string; conflicts: string[]; merged: boolean }> {
+export const DIRTY_MSG = '커밋하지 않은 변경이 있습니다. 커밋하거나 스태시한 뒤 다시 시도하세요 (충돌 해결을 위해 소스 브랜치로 전환합니다).'
+
+export async function prepareMrMerge(
+  projectPath: string,
+  source: string,
+  target: string,
+  autoStash = false
+): Promise<{ branch: string; conflicts: string[]; merged: boolean; stashed: { branch: string; message: string } | null }> {
   const root = await needRoot(projectPath)
   const st = await status(projectPath)
   if (!st) throw new GitError('Git 저장소가 아닙니다')
   if (st.state) throw new GitError(`이미 진행 중인 작업이 있습니다 (${st.state}). 먼저 끝내거나 취소하세요.`)
+  let stashed: { branch: string; message: string } | null = null
   if (st.staged.length || st.unstaged.some((f) => f.x !== '?')) {
-    throw new GitError('커밋하지 않은 변경이 있습니다. 커밋하거나 스태시한 뒤 다시 시도하세요 (충돌 해결을 위해 소스 브랜치로 전환합니다).')
+    if (!autoStash) throw new GitError(DIRTY_MSG)
+    // park the work in progress (new files stay: they do not block switching branches)
+    const from = st.branch ?? (await git(root, ['rev-parse', 'HEAD'])).trim()
+    const message = `mixdog: MR 충돌 해결 전 작업 (${from}) ${new Date().toLocaleString()}`
+    await git(root, ['stash', 'push', '-m', message])
+    stashed = { branch: from, message }
+    publish('git.stash.push', { message })
   }
   const { remote } = await remoteOf(root, null)
   await git(root, ['fetch', '--no-tags', remote, source, target])
@@ -583,7 +597,10 @@ export async function prepareMrMerge(projectPath: string, source: string, target
     await git(root, ['checkout', source])
     // the remote branch may have newer commits (someone else pushed): take them first
     await git(root, ['merge', '--ff-only', `${remote}/${source}`]).catch(() => {
-      throw new GitError(`로컬 '${source}' 와 원격 브랜치가 서로 다른 커밋을 갖고 있습니다. 먼저 Pull 로 맞춘 뒤 다시 시도하세요.`)
+      throw new GitError(
+        `로컬 '${source}' 와 원격 브랜치가 서로 다른 커밋을 갖고 있습니다. 먼저 Pull 로 맞춘 뒤 다시 시도하세요.` +
+          (stashed ? ` (작업 중이던 변경은 스태시에 보관돼 있습니다: ${stashed.message})` : '')
+      )
     })
   } else {
     await git(root, ['checkout', '-b', source, '--track', `${remote}/${source}`])
@@ -591,10 +608,33 @@ export async function prepareMrMerge(projectPath: string, source: string, target
   publish('git.mr.resolve', { source, target })
   try {
     await git(root, ['merge', '--no-ff', '--no-edit', `${remote}/${target}`])
-    return { branch: source, conflicts: [], merged: true }
+    return { branch: source, conflicts: [], merged: true, stashed }
   } catch (e) {
     const after = await status(projectPath)
-    if (after?.conflicts.length) return { branch: source, conflicts: after.conflicts.map((f) => f.path), merged: false }
+    if (after?.conflicts.length) return { branch: source, conflicts: after.conflicts.map((f) => f.path), merged: false, stashed }
     throw e
   }
+}
+
+/** after an MR's conflicts are resolved: back to the branch the user was on, and their parked work */
+export async function restoreMrStash(projectPath: string, branch: string, message: string): Promise<{ restored: boolean }> {
+  const root = await needRoot(projectPath)
+  const st = await status(projectPath)
+  if (!st) throw new GitError('Git 저장소가 아닙니다')
+  if (st.state) throw new GitError(`아직 진행 중인 작업이 있습니다 (${st.state}). 충돌 해결을 먼저 끝내세요.`)
+  if (st.staged.length || st.unstaged.some((f) => f.x !== '?')) {
+    throw new GitError('지금 브랜치에 커밋하지 않은 변경이 있습니다. 커밋하거나 정리한 뒤 다시 시도하세요.')
+  }
+  if (st.branch !== branch) await git(root, ['checkout', branch])
+  const list = await git(root, ['stash', 'list', '--format=%gd%x1f%s'])
+  const hit = list.split('\n').map((l) => l.split('\x1f')).find(([, s]) => s && s.includes(message))
+  if (!hit) {
+    publish('git.checkout', { target: branch })
+    return { restored: false }
+  }
+  await git(root, ['stash', 'pop', hit[0]]).catch((e) => {
+    throw new GitError(`스태시를 꺼내다 충돌이 났습니다. Git 화면에서 충돌을 해결하세요: ${(e as Error).message}`)
+  })
+  publish('git.stash.pop', { message })
+  return { restored: true }
 }

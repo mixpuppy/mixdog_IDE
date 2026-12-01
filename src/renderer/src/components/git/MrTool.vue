@@ -12,7 +12,7 @@ import { toast } from '../../ide'
 import { confirmSheet } from '../../ui'
 import { git, refresh as refreshGit, showGitView } from '../../git'
 import { openResolver } from '../../conflicts'
-import { mr, openMergeRequestForm } from '../../mr'
+import { mr, openMergeRequestForm, setParked, restoreParked, mrResolved } from '../../mr'
 
 interface Item {
   iid: number
@@ -67,6 +67,14 @@ const detail = ref<Detail | null>(null)
 const busy = ref('')
 const squash = ref(false)
 const removeSource = ref(true)
+/** "충돌 해결" stopped by uncommitted work: offer to stash it and go on */
+const dirty = ref(false)
+const parkedHere = computed(() => (mr.parked && store.project && mr.parked.project === P() ? mr.parked : null))
+async function restore(): Promise<void> {
+  busy.value = 'restore'
+  await restoreParked()
+  busy.value = ''
+}
 
 async function loadList(): Promise<void> {
   if (!store.project) return
@@ -130,6 +138,7 @@ async function saveToken(): Promise<void> {
 async function openDetail(iid: number): Promise<void> {
   busy.value = 'detail'
   error.value = ''
+  if (detail.value?.iid !== iid) dirty.value = false
   try {
     const d = (await window.api.gitlab.detail(P(), iid)) as unknown as Detail
     detail.value = d
@@ -205,31 +214,36 @@ async function closeMr(): Promise<void> {
 }
 
 /** IntelliJ way: merge the target into the source branch locally, resolve, commit, push */
-async function resolveConflicts(): Promise<void> {
+async function resolveConflicts(autoStash = false): Promise<void> {
   const d = detail.value
   if (!d) return
   if (
     !(await confirmSheet(
       'MR 충돌 해결',
-      `로컬에서 '${d.source}' 브랜치로 전환한 뒤 '${d.target}' 를 병합해 충돌을 해결합니다.\n해결이 끝나면 병합 커밋을 만들어 Push 하면 GitLab 의 충돌 표시가 사라집니다.\n(커밋하지 않은 변경이 있으면 먼저 커밋하거나 스태시해야 합니다)`,
-      '시작'
+      autoStash
+        ? `커밋하지 않은 변경을 스태시에 보관한 뒤 '${d.source}' 로 전환해 '${d.target}' 를 병합합니다.\n충돌 해결이 끝나면 MR 창의 '원래 브랜치로 돌아가 꺼내기' 로 지금 상태로 되돌릴 수 있습니다.`
+        : `로컬에서 '${d.source}' 브랜치로 전환한 뒤 '${d.target}' 를 병합해 충돌을 해결합니다.\n해결이 끝나면 병합 커밋을 만들어 Push 하면 GitLab 의 충돌 표시가 사라집니다.\n(병합은 '${d.source}' 에 하는 것이고, '${d.target}' 에는 MR 의 '병합' 버튼으로 들어갑니다)`,
+      autoStash ? '스태시하고 진행' : '시작'
     ))
   )
     return
   busy.value = 'resolve'
   error.value = ''
   try {
-    const r = await window.api.gitlab.prepareMerge(P(), d.source, d.target)
+    const r = await window.api.gitlab.prepareMerge(P(), d.source, d.target, autoStash)
+    dirty.value = false
+    if (r.stashed) setParked({ project: P(), iid: d.iid, ...r.stashed })
     await refreshGit()
     if (r.merged) {
       if (await confirmSheet('충돌 없이 병합됨', `로컬에서는 '${d.target}' 가 충돌 없이 병합됐습니다. 지금 Push 할까요?`, 'Push')) {
         await window.api.git.push(P(), false)
-        toast('Push 완료', 'ok')
-        await openDetail(d.iid)
+        await mrResolved(d.iid, d.source, d.target)
       }
     } else openResolver(r.conflicts, r.conflicts[0], { iid: d.iid, source: d.source, target: d.target })
   } catch (e) {
-    error.value = (e as Error).message
+    const msg = (e as Error).message
+    if (msg.includes('커밋하지 않은 변경이 있습니다')) dirty.value = true
+    else error.value = msg
   } finally {
     busy.value = ''
   }
@@ -262,6 +276,11 @@ const canApprove = computed(() => !!detail.value && !detail.value.approvedByMe)
     </ToolBar>
 
     <div class="body">
+      <div v-if="parkedHere" class="notice parked">
+        <span class="grow">MR !{{ parkedHere.iid }} 충돌 해결 전에 <code>{{ parkedHere.branch }}</code> 에서 하던 작업을 스태시에 보관했습니다.</span>
+        <button class="btn" :disabled="!!busy" @click="restore">{{ busy === 'restore' ? '되돌리는 중…' : '원래 브랜치로 돌아가 꺼내기' }}</button>
+        <button class="icon-btn" title="알림 닫기 (스태시는 Git 화면에 그대로 남습니다)" @click="setParked(null)">✕</button>
+      </div>
       <!-- token -->
       <div v-if="!hasToken && !loading" class="box">
         <p><b>GitLab 개인 액세스 토큰</b>을 등록하면 MR 을 여기서 보고 승인·병합할 수 있습니다.</p>
@@ -314,7 +333,11 @@ const canApprove = computed(() => !!detail.value && !detail.value.approvedByMe)
 
         <div v-if="detail.conflicts" class="conflict">
           <span class="grow">대상 브랜치와 <b>충돌</b>이 있어 병합할 수 없습니다.</span>
-          <button class="primary-btn" :disabled="!!busy" @click="resolveConflicts">{{ busy === 'resolve' ? '준비 중…' : '충돌 해결' }}</button>
+          <button class="primary-btn" :disabled="!!busy" @click="resolveConflicts()">{{ busy === 'resolve' ? '준비 중…' : '충돌 해결' }}</button>
+        </div>
+        <div v-if="detail.conflicts && dirty" class="notice">
+          <span class="grow">커밋하지 않은 변경이 있어 <code>{{ detail.source }}</code> 로 전환할 수 없습니다. 스태시에 잠시 보관하고 진행할 수 있습니다.</span>
+          <button class="primary-btn" :disabled="!!busy" @click="resolveConflicts(true)">스태시하고 진행</button>
         </div>
 
         <div v-else-if="detail.mergeCode === 'need_rebase'" class="conflict">
@@ -515,6 +538,10 @@ code {
   border-radius: 8px;
   font-size: 12.5px;
   background: color-mix(in srgb, var(--red) 10%, var(--surface));
+}
+.notice.parked {
+  margin: 8px 10px 0;
+  flex-wrap: wrap;
 }
 .notice {
   display: flex;

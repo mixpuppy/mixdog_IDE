@@ -137,7 +137,9 @@ const api = {
     merge: (p: string, iid: number, o: { squash: boolean; removeSource: boolean; sha?: string }) => dbInvoke<{ state: string }>('gitlab:merge', p, iid, o),
     close: (p: string, iid: number) => dbInvoke('gitlab:close', p, iid),
     rebase: (p: string, iid: number) => dbInvoke('gitlab:rebase', p, iid),
-    prepareMerge: (p: string, source: string, target: string) => dbInvoke<{ branch: string; conflicts: string[]; merged: boolean }>('gitlab:prepareMerge', p, source, target)
+    prepareMerge: (p: string, source: string, target: string, autoStash = false) =>
+      dbInvoke<{ branch: string; conflicts: string[]; merged: boolean; stashed: { branch: string; message: string } | null }>('gitlab:prepareMerge', p, source, target, autoStash),
+    restoreStash: (p: string, branch: string, message: string) => dbInvoke<{ restored: boolean }>('gitlab:restoreStash', p, branch, message)
   },
   /** 3-way conflict resolver */
   conflicts: {
@@ -185,8 +187,8 @@ const api = {
     stashPush: (p: string, message: string) => invoke('git:stashPush', p, message),
     stash: (p: string, action: 'pop' | 'apply' | 'drop', index: number) => invoke('git:stash', p, action, index),
     reset: (p: string, hash: string, mode: 'soft' | 'mixed' | 'hard') => invoke('git:reset', p, hash, mode),
-    revert: (p: string, hash: string) => invoke('git:revert', p, hash),
-    cherryPick: (p: string, hash: string) => invoke('git:cherryPick', p, hash),
+    revert: (p: string, hash: string | string[]) => invoke('git:revert', p, hash),
+    cherryPick: (p: string, hash: string | string[]) => invoke('git:cherryPick', p, hash),
     init: (p: string) => invoke('git:init', p),
     /** per-line author / commit of a file (contents = editor text, unsaved edits included) */
     blame: (p: string, path: string, contents: string | null) => dbInvoke<Obj>('git:blame', p, path, contents),

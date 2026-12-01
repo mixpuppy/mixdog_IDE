@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Commit graph (GitKraken style): lanes, ref pills, subject, author, date. */
 import { computed, ref, watch, nextTick } from 'vue'
-import { git, WIP, select, selectMore, isPicked, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
+import { git, WIP, select, selectMore, isPicked, cherryPickMany, revertMany, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
 import { openMenu, type MenuItem } from '../../ui'
 import { toast } from '../../ide'
 
@@ -71,8 +71,32 @@ function pillLabel(r: RefInfo): string {
   return r.kind === 'tag' ? `🏷 ${r.name}` : r.name
 }
 
+function multiMenu(e: MouseEvent): void {
+  const hs = git.multi.slice() // graph order: newest first
+  const n = hs.length
+  openMenu(e, [
+    { label: `커밋 ${n}개 현재 브랜치에 체리픽`, action: () => cherryPickMany(hs) },
+    { label: `커밋 ${n}개 되돌리기 (revert)`, action: () => revertMany(hs) },
+    {
+      label: `커밋 해시 ${n}개 복사`,
+      sep: true,
+      action: () => navigator.clipboard.writeText([...hs].reverse().join('\n')).then(() => toast('복사됨 (오래된 것부터)', 'ok'))
+    },
+    {
+      label: '커밋 목록 복사 (해시 + 메시지)',
+      action: () => {
+        const text = [...hs].reverse().map((h) => `${h.slice(0, 7)} ${git.rows.find((r) => r.commit.hash === h)?.commit.subject ?? ''}`).join('\n')
+        void navigator.clipboard.writeText(text).then(() => toast('복사됨 (오래된 것부터)', 'ok'))
+      }
+    },
+    { label: '선택 해제', action: () => select(hs[0]), sep: true }
+  ])
+}
+
 function rowMenu(e: MouseEvent, row: GraphRow): void {
   const h = row.commit.hash
+  // right click inside a multi selection: actions for all of them
+  if (git.multi.length > 1 && git.multi.includes(h)) return multiMenu(e)
   const short = h.slice(0, 7)
   const locals = refsAt(h).filter((r) => r.kind === 'local' && !r.current)
   const items: MenuItem[] = [
@@ -124,7 +148,11 @@ watch(
 )
 
 /** Ctrl+click adds / removes a commit, Shift+click picks a range (changes shown together) */
+/** moving end of a Shift+arrow / Shift+click range (the anchor is git.selected) */
+let cursor: string | null = null
+
 function rowClick(e: MouseEvent, hash: string): void {
+  cursor = hash
   if (git.history) return void select(hash)
   if (e.ctrlKey || e.metaKey) void selectMore(hash, false)
   else if (e.shiftKey) void selectMore(hash, true)
@@ -134,6 +162,20 @@ function rowClick(e: MouseEvent, hash: string): void {
 function onKey(e: KeyboardEvent): void {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
   e.preventDefault()
+  // Shift+↑/↓ (also Ctrl+Shift): grow / shrink the picked range, like a file list
+  if (e.shiftKey && !git.history && git.selected !== WIP) {
+    const hs = git.rows.map((r) => r.commit.hash)
+    const from = cursor && (git.multi.length > 1 ? git.multi.includes(cursor) : cursor === git.selected) ? cursor : git.selected
+    const i = hs.indexOf(from)
+    const n = Math.min(hs.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))
+    if (i < 0 || n === i) return
+    const next = hs[n]
+    cursor = next
+    void selectMore(next, true)
+    void nextTick(() => list.value?.querySelector(`[data-hash="${next}"]`)?.scrollIntoView({ block: 'nearest' }))
+    return
+  }
+  cursor = null
   const ids = [...(git.history ? [] : [WIP]), ...git.rows.map((r) => r.commit.hash)]
   const i = ids.indexOf(git.selected)
   const n = Math.min(ids.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))
