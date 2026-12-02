@@ -365,6 +365,20 @@ export async function reloadFromDisk(path: string): Promise<'reloaded' | 'dirty'
   return 'reloaded'
 }
 
+/** Put restored text (local history) into an open tab, dirty or not. Ctrl+Z still brings the old text back. */
+export function applyRestored(path: string, text: string): void {
+  const doc = docs.get(path)
+  if (!doc || doc.model.getValue() === text) return
+  externalReload.active = true
+  try {
+    doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text }], () => null)
+  } finally {
+    externalReload.active = false
+  }
+  doc.savedVersion = doc.model.getAlternativeVersionId()
+  for (const t of tabsOf(path)) t.dirty = false
+}
+
 /** Show a tool window wherever it is docked (kept for older call sites). */
 export function showPanel(tab: PanelTab | ToolId): void {
   showTool(tab as ToolId)

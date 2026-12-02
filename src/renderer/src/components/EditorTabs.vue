@@ -49,7 +49,8 @@ function menu(e: MouseEvent, path: string): void {
     ...(/\.(java|kt)$/i.test(path) ? [{ label: 'class 파일 위치 열기', hint: '컴파일 결과', action: () => revealClass(path) }] : []),
     { label: '경로 복사', action: () => void navigator.clipboard.writeText(path) },
     { label: 'Git: Annotate (줄별 작성자·날짜)', action: () => void import('../blame').then((m) => m.toggleAnnotate(path)), sep: true },
-    { label: 'Git: 파일 히스토리', action: () => void import('../git').then((m) => m.showFileHistory(path)) }
+    { label: 'Git: 파일 히스토리', action: () => void import('../git').then((m) => m.showFileHistory(path)) },
+    { label: '로컬 히스토리', hint: '커밋 전 변경 기록', action: () => void import('../localhistory').then((m) => m.showFileHistory(path)) }
   ]
   openMenu(e, items)
 }

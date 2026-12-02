@@ -301,3 +301,22 @@ register({
   run: (a) => btRun(String(a.goals ?? ''), a.module ? String(a.module) : undefined)
 })
 register({ id: 'buildtool.updateDeps', title: '의존성 업데이트', description: 'Re-resolve dependencies and check remote repositories for updates (mvn -U / gradle --refresh-dependencies)', run: () => btUpdate() })
+
+/* ---------------- local history ---------------- */
+import { showFileHistory as lhFile, showFolderHistory as lhFolder } from './localhistory'
+
+register({
+  id: 'history.file',
+  title: '로컬 히스토리 (현재 파일)',
+  description: 'Show local history (versions kept on every open / save / outside change, 7 days) of a file. args: { path? } (default: active)',
+  run: (a) => {
+    const p = (a.path as string) ?? store.activePath
+    if (p) lhFile(p)
+  }
+})
+register({
+  id: 'history.project',
+  title: '로컬 히스토리 (프로젝트 전체)',
+  description: 'Show every file change under the project (or args.folder) from the last 7 days, to roll several files back to a point in time',
+  run: (a) => lhFolder(a.folder ? String(a.folder) : undefined)
+})

@@ -18,6 +18,9 @@ function projectMenu(e: MouseEvent): void {
     { label: '폴더 열기…', action: () => openFolder() },
     { label: '새 창에서 폴더 열기…', action: () => openFolderInNewWindow() },
     { label: '새 창 (빈 창)', action: () => api.newWindow(null) },
+    ...(store.project
+      ? [{ label: '로컬 히스토리 (프로젝트 전체)', hint: '최근 7일 변경', action: () => void import('../localhistory').then((m) => m.showFolderHistory()), sep: true } as MenuItem]
+      : []),
     ...(recent.length ? [{ label: '최근 프로젝트', header: true, sep: true } as MenuItem] : []),
     ...recent.map((p) => ({ label: p.name, hint: p.path, action: () => openRecent(p) })),
     ...(recent.length ? [{ label: '최근 프로젝트를 새 창에서', header: true, sep: true } as MenuItem] : []),

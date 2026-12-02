@@ -32,7 +32,15 @@ const api = {
     openFolder: (): Promise<{ path: string; name: string } | null> => invoke('fs:openFolder'),
     readDir: (dir: string): Promise<{ name: string; path: string; isDir: boolean }[]> => invoke('fs:readDir', dir),
     readFile: (path: string): Promise<string> => invoke('fs:readFile', path),
-    writeFile: (path: string, content: string): Promise<boolean> => invoke('fs:writeFile', path, content)
+    writeFile: (path: string, content: string, kind: 'save' | 'restore' = 'save'): Promise<boolean> => invoke('fs:writeFile', path, content, kind)
+  },
+  /** Local history: a copy of each file per change, kept a week (see main/tools/localhistory.ts) */
+  history: {
+    list: (path: string) => invoke<{ id: string; time: number; kind: 'base' | 'save' | 'ext' | 'restore'; size: number }[]>('lh:list', path),
+    read: (path: string, id: string) => invoke<string>('lh:read', path, id),
+    listUnder: (folder: string, since?: number) =>
+      invoke<{ path: string; id: string; time: number; kind: 'base' | 'save' | 'ext' | 'restore'; size: number }[]>('lh:listUnder', folder, since),
+    exists: (path: string) => invoke<boolean>('lh:exists', path)
   },
   /** Event bus - everything the IDE does, for the event panel and the future AI bridge. */
   events: {

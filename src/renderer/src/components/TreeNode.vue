@@ -4,6 +4,8 @@ import Icon from './Icon.vue'
 import FileIcon from './FileIcon.vue'
 import { store, openFile } from '../store'
 import { tree, isExpanded, setExpanded, samePath, normPath } from '../tree'
+import { openMenu } from '../ui'
+import { showFileHistory, showFolderHistory } from '../localhistory'
 
 interface Entry {
   name: string
@@ -64,6 +66,18 @@ function toggle(): void {
   }
   setExpanded(props.entry.path, !open.value)
 }
+
+function menu(e: MouseEvent): void {
+  store.selectedPath = props.entry.path
+  const p = props.entry.path
+  openMenu(e, [
+    props.entry.isDir
+      ? { label: '로컬 히스토리 (이 폴더)', hint: '최근 7일 변경', action: () => showFolderHistory(p) }
+      : { label: '로컬 히스토리', hint: '저장·외부 변경 기록', action: () => showFileHistory(p) },
+    { label: '탐색기에서 열기', action: () => void window.api.reveal(p), sep: true },
+    { label: '경로 복사', action: () => void navigator.clipboard.writeText(p) }
+  ])
+}
 </script>
 
 <template>
@@ -74,6 +88,7 @@ function toggle(): void {
     :style="{ paddingLeft: 8 + depth * 14 + 'px' }"
     :title="active ? `${entry.path} (지금 에디터에 열린 파일)` : entry.path"
     @click="toggle"
+    @contextmenu="menu"
   >
     <span class="chev">
       <Icon v-if="entry.isDir" :name="open ? 'chevronDown' : 'chevronRight'" :size="11" />

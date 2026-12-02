@@ -17,6 +17,7 @@ import { listTomcats, downloadTomcat, tomcatState, inspectTomcat, findDeployable
 import { ctxOf, runInScope, scopeOf } from './core/windows'
 import { syncWatchers } from './core/watcher'
 import * as D from './tools/db'
+import * as LH from './tools/localhistory'
 
 /**
  * Wrap a handler: it runs in the sender window's project scope (so its events reach only that
@@ -270,3 +271,9 @@ dbHandle('db:consoleFile', async (id: string) => D.consoleFile(id))
 dbHandle('db:oracleClient', async () => D.getOracleClient())
 dbHandle('db:setOracleClient', async (v: string | null) => D.setOracleClient(v))
 dbHandle('db:pickFolder', async (title: string) => browseFolder(title))
+
+/* ---------- local history ---------- */
+handle('lh:list', async (path: string) => LH.list(path))
+handle('lh:read', async (path: string, id: string) => LH.read(path, id))
+handle('lh:listUnder', async (folder: string, since?: number) => LH.listUnder(folder, since ?? 0))
+handle('lh:exists', async (path: string) => LH.exists(path))

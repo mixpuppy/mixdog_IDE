@@ -225,6 +225,16 @@ onMounted(() => {
     }
   })
   editor.addAction({
+    id: 'mixdog.localHistory',
+    label: '로컬 히스토리 (커밋 전 변경 기록)',
+    contextMenuGroupId: '9_git',
+    contextMenuOrder: 3,
+    run: () => {
+      const p = shownPath
+      if (p) void import('../localhistory').then((m) => m.showFileHistory(p))
+    }
+  })
+  editor.addAction({
     id: 'mixdog.git.history',
     label: 'Git: 파일 히스토리',
     contextMenuGroupId: '9_git',

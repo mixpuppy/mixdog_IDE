@@ -21,6 +21,7 @@ import { ui } from './ui'
 import { dbg, resume, stepOver, stepInto, stepOut } from './debug'
 import { mr } from './mr'
 import { conflictUi } from './conflicts'
+import { lh } from './localhistory'
 import './closeguard'
 const BranchPopup = defineAsyncComponent(() => import('./components/git/BranchPopup.vue'))
 const TaskList = defineAsyncComponent(() => import('./components/TaskList.vue'))
@@ -32,6 +33,7 @@ const ProjectSettingsDialog = defineAsyncComponent(() => import('./components/Pr
 const ConnectionDialog = defineAsyncComponent(() => import('./components/db/ConnectionDialog.vue'))
 const MergeRequestDialog = defineAsyncComponent(() => import('./components/git/MergeRequestDialog.vue'))
 const ConflictResolver = defineAsyncComponent(() => import('./components/git/ConflictResolver.vue'))
+const LocalHistory = defineAsyncComponent(() => import('./components/LocalHistory.vue'))
 
 /** Claude panel: created the first time it is opened, then kept (its sessions live in it) */
 const aiMounted = ref(ai.visible)
@@ -173,6 +175,7 @@ onBeforeUnmount(() => {
     <ConnectionDialog v-if="store.dialog === 'db'" />
     <MergeRequestDialog v-if="mr.req && store.project" />
     <ConflictResolver v-if="conflictUi.open && store.project" />
+    <LocalHistory v-if="lh.open" />
     <Toast />
     <BranchPopup v-if="branchPopup.open" />
     <TaskList v-if="tasks.open" />

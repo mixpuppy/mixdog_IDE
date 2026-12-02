@@ -7,6 +7,7 @@ import { watch, statSync, type FSWatcher } from 'fs'
 import { join, sep } from 'path'
 import { publish } from './events'
 import { allWindows } from './windows'
+import { recordExternal } from '../tools/localhistory'
 
 const IGNORE = /(^|[\\/])(node_modules|target|build|out|dist|\.git|\.idea|\.gradle|\.mixdog)([\\/]|$)/
 
@@ -38,6 +39,8 @@ function watchProject(dir: string): FSWatcher | null {
           if (TEMP.test(file)) return
           try {
             if (statSync(full).isDirectory()) return
+            // local history: keep the new content (Claude, git, a script changed it)
+            recordExternal(full)
           } catch {
             /* deleted - still report it */
           }

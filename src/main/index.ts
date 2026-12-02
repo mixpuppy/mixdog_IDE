@@ -8,6 +8,7 @@ import './ipc'
 import { syncWebResource } from './tools/tomcat'
 import { killAllTerms, killWindowTerms } from './core/pty'
 import { markOwnWrite, syncWatchers } from './core/watcher'
+import * as LH from './tools/localhistory'
 import { syncGitWatchers } from './tools/git'
 import { disconnectAll } from './tools/db'
 import './ai/claude'
@@ -232,12 +233,21 @@ ipcMain.handle('app:initialProject', async (e) => {
   return { path: p, name: basename(p) }
 })
 
-ipcMain.handle('fs:readFile', async (_e, path: string) => fs.readFile(path, 'utf-8'))
-ipcMain.handle('fs:writeFile', async (e, path: string, content: string) => {
+ipcMain.handle('fs:readFile', async (_e, path: string) => {
+  const text = await fs.readFile(path, 'utf-8')
+  // local history: the state a file had when it was first opened
+  void LH.record(path, text, 'base')
+  return text
+})
+ipcMain.handle('fs:writeFile', async (e, path: string, content: string, kind: 'save' | 'restore' = 'save') => {
+  // local history: what was on disk before this write (no-op when already kept), then the new content
+  await LH.recordDisk(path, 'base')
   markOwnWrite(path)
+  if (kind === 'restore') await LH.ensureDir(path)
   await fs.writeFile(path, content, 'utf-8')
+  void LH.record(path, content, kind)
   runInScope(scopeOf(ctxOf(e.sender)), () => {
-    publish('file.save', { path, length: content.length }, 'user')
+    publish(kind === 'restore' ? 'file.restore' : 'file.save', { path, length: content.length }, 'user')
     syncWebResource(path).catch((err) => publish('error', { message: `리소스 동기화 실패: ${err}` }))
   })
   return true
@@ -246,6 +256,7 @@ ipcMain.handle('fs:writeFile', async (e, path: string, content: string) => {
 app.whenReady().then(async () => {
   diag('app.start', { version: app.getVersion() })
   watchStalls()
+  LH.startPruning()
   if (removedHostEnv.length) publish('app.env.sanitized', { removed: removedHostEnv.length })
   createWindow(folderArg(process.argv))
   app.on('activate', () => {
