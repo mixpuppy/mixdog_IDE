@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * GitLab merge requests tool window: lists (리뷰 요청 / 내 담당 / 내가 만든 / 전체), detail with
+ * GitLab merge requests tool window: lists (전체 / 리뷰 요청 / 내 담당 / 내가 만든), detail with
  * approvals, pipeline and changed files (opened in the Git view's diff), and actions:
  * 승인 · 승인 취소 · 병합 · 닫기 · 충돌 해결 (merges the target into the source locally).
  */
@@ -10,6 +10,7 @@ import ToolBar from '../tools/ToolBar.vue'
 import { store } from '../../store'
 import { toast } from '../../ide'
 import { confirmSheet } from '../../ui'
+import { isToolVisible } from '../../layout'
 import { git, refresh as refreshGit, showGitView } from '../../git'
 import { openResolver } from '../../conflicts'
 import { mr, openMergeRequestForm, setParked, restoreParked, mrResolved } from '../../mr'
@@ -48,15 +49,15 @@ interface Detail extends Item {
   filesError?: string
 }
 
-type Scope = 'review' | 'assigned' | 'mine' | 'all'
+type Scope = 'all' | 'review' | 'assigned' | 'mine'
 const SCOPES: { id: Scope; label: string }[] = [
+  { id: 'all', label: '전체' },
   { id: 'review', label: '리뷰 요청' },
   { id: 'assigned', label: '내 담당' },
-  { id: 'mine', label: '내가 만든' },
-  { id: 'all', label: '전체' }
+  { id: 'mine', label: '내가 만든' }
 ]
 const P = (): string => store.project!.path
-const scope = ref<Scope>((localStorage.getItem('mixdog.mrScope') as Scope) || 'review')
+const scope = ref<Scope>('all')
 const items = ref<Item[]>([])
 const loading = ref(false)
 const error = ref('')
@@ -113,15 +114,18 @@ watch(() => mr.focus, (v) => {
   void openFocus()
   void loadList() // the new MR shows in the list as well
 })
-watch(scope, (s) => {
-  try {
-    localStorage.setItem('mixdog.mrScope', s)
-  } catch {
-    /* ignore */
-  }
+watch(scope, () => {
   detail.value = null
   void loadList()
 })
+watch(
+  () => isToolVisible('mr'),
+  (visible) => {
+    if (!visible || mr.focus !== null || detail.value) return
+    if (scope.value !== 'all') scope.value = 'all'
+    else void loadList()
+  }
+)
 watch(() => store.project?.path, () => ((detail.value = null), void loadList()))
 
 async function saveToken(): Promise<void> {
@@ -166,15 +170,22 @@ function openFileDiff(f: Detail['files'][number]): void {
   }
 }
 
-async function act(name: string, fn: () => Promise<unknown>, ok: string): Promise<void> {
+async function act(name: string, fn: () => Promise<unknown>, ok: string, backToList = false): Promise<void> {
   if (!detail.value) return
   busy.value = name
   error.value = ''
   try {
     await fn()
     toast(ok, 'ok')
-    await openDetail(detail.value.iid)
-    void loadList()
+    if (backToList) {
+      detail.value = null
+      dirty.value = false
+      if (scope.value !== 'all') scope.value = 'all'
+      else await loadList()
+    } else {
+      await openDetail(detail.value.iid)
+      void loadList()
+    }
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -189,7 +200,7 @@ async function merge(): Promise<void> {
   const d = detail.value
   if (!d) return
   if (!(await confirmSheet('MR 병합', `!${d.iid} ${d.title}\n${d.source} → ${d.target} 로 병합할까요?${squash.value ? '\n(커밋을 하나로 합침)' : ''}${removeSource.value ? '\n(병합 후 소스 브랜치 삭제)' : ''}`, '병합'))) return
-  await act('merge', () => window.api.gitlab.merge(P(), d.iid, { squash: squash.value, removeSource: removeSource.value, sha: d.sha }), `!${d.iid} 을(를) 병합했습니다`)
+  await act('merge', () => window.api.gitlab.merge(P(), d.iid, { squash: squash.value, removeSource: removeSource.value, sha: d.sha }), `!${d.iid} 을(를) 병합했습니다`, true)
 }
 
 async function rebase(): Promise<void> {
@@ -210,7 +221,7 @@ async function closeMr(): Promise<void> {
   const d = detail.value
   if (!d) return
   if (!(await confirmSheet('MR 닫기', `!${d.iid} ${d.title}\n병합하지 않고 닫을까요?`, '닫기', true))) return
-  await act('close', () => window.api.gitlab.close(P(), d.iid), `!${d.iid} 을(를) 닫았습니다`)
+  await act('close', () => window.api.gitlab.close(P(), d.iid), `!${d.iid} 을(를) 닫았습니다`, true)
 }
 
 /** IntelliJ way: merge the target into the source branch locally, resolve, commit, push */
@@ -256,11 +267,12 @@ const ago = (iso: string): string => {
   return `${Math.round(s / 86400)}일 전`
 }
 const pipelineText: Record<string, string> = { success: '성공', failed: '실패', running: '실행 중', pending: '대기', canceled: '취소됨', skipped: '건너뜀', manual: '수동' }
-const statusCls = (s: string): string => (s === '병합 가능' ? 'ok' : s === '충돌' || s === '병합 불가' || s === '리베이스 필요' ? 'bad' : 'wait')
+const statusCls = (s: string): string => (s === '병합 가능' || s === '병합됨' ? 'ok' : s === '충돌' || s === '병합 불가' || s === '리베이스 필요' ? 'bad' : 'wait')
 const fileName = (p: string): string => p.split('/').pop() ?? p
 const fileDir = (p: string): string => p.split('/').slice(0, -1).join('/')
 const openWeb = (url: string): void => void window.api.openExternal(url)
 const canApprove = computed(() => !!detail.value && !detail.value.approvedByMe)
+const isClosed = computed(() => detail.value?.status === '병합됨' || detail.value?.status === '닫힘')
 </script>
 
 <template>
@@ -353,20 +365,22 @@ const canApprove = computed(() => !!detail.value && !detail.value.approvedByMe)
         </div>
 
         <div class="actions">
-          <button v-if="canApprove" class="btn" :disabled="!!busy" @click="approve(true)">👍 승인</button>
-          <button v-else class="btn" :disabled="!!busy" @click="approve(false)">승인 취소</button>
-          <button
-            class="primary-btn"
-            :disabled="!!busy || detail.conflicts || !detail.canMerge || detail.draft || blocked || detail.rebasing"
-            :title="detail.draft ? 'Draft 는 병합할 수 없습니다' : !detail.canMerge ? '병합 권한이 없습니다' : detail.block ?? ''"
-            @click="merge"
-          >
-            {{ busy === 'merge' ? '병합 중…' : '병합' }}
-          </button>
-          <button class="btn" :disabled="!!busy" @click="closeMr">MR 닫기</button>
+          <template v-if="!isClosed">
+            <button v-if="canApprove" class="btn" :disabled="!!busy" @click="approve(true)">👍 승인</button>
+            <button v-else class="btn" :disabled="!!busy" @click="approve(false)">승인 취소</button>
+            <button
+              class="primary-btn"
+              :disabled="!!busy || detail.conflicts || !detail.canMerge || detail.draft || blocked || detail.rebasing"
+              :title="detail.draft ? 'Draft 는 병합할 수 없습니다' : !detail.canMerge ? '병합 권한이 없습니다' : detail.block ?? ''"
+              @click="merge"
+            >
+              {{ busy === 'merge' ? '병합 중…' : '병합' }}
+            </button>
+            <button class="btn" :disabled="!!busy" @click="closeMr">MR 닫기</button>
+          </template>
           <button class="btn" @click="openWeb(detail.url)">웹 ↗</button>
         </div>
-        <div class="opts">
+        <div v-if="!isClosed" class="opts">
           <label><input v-model="squash" type="checkbox" /> 커밋 하나로 합치기</label>
           <label><input v-model="removeSource" type="checkbox" /> 소스 브랜치 삭제</label>
         </div>
