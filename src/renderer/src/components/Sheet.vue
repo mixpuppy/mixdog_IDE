@@ -2,7 +2,8 @@
 /** macOS-style sheet: drops down from under the title bar over a dimmed window. */
 import { onMounted, onBeforeUnmount } from 'vue'
 
-withDefaults(defineProps<{ title: string; width?: number }>(), { width: 640 })
+/** z: the app-wide sheets (confirm / choice / error, UiLayer) pass a high one so they show over full-window views */
+withDefaults(defineProps<{ title: string; width?: number; z?: number }>(), { width: 640, z: 100 })
 const emit = defineEmits<{ close: [] }>()
 
 const onKey = (e: KeyboardEvent): void => {
@@ -13,7 +14,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="backdrop" @mousedown.self="emit('close')">
+  <div class="backdrop" :style="{ zIndex: z }" @mousedown.self="emit('close')">
     <div class="sheet" :style="{ width: width + 'px' }">
       <div class="head">{{ title }}</div>
       <div class="content"><slot /></div>

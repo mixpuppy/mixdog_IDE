@@ -99,7 +99,7 @@ onBeforeUnmount(() => {
     </template>
   </div>
 
-  <Sheet v-if="ui.choice" :title="ui.choice.title" :width="460" @close="choose(null)">
+  <Sheet v-if="ui.choice" :z="310" :title="ui.choice.title" :width="460" @close="choose(null)">
     <p v-if="ui.choice.message" class="msg">{{ ui.choice.message }}</p>
     <template #footer>
       <button class="btn" @click="choose(null)">취소</button>
@@ -112,7 +112,7 @@ onBeforeUnmount(() => {
     </template>
   </Sheet>
 
-  <Sheet v-if="ui.error" :title="ui.error.title" :width="620" @close="ui.error = null">
+  <Sheet v-if="ui.error" :z="310" :title="ui.error.title" :width="620" @close="ui.error = null">
     <div class="err">
       <p class="err-sum">{{ ui.error.summary }}</p>
       <ul v-if="ui.error.items?.length" class="err-items">
@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
     </template>
   </Sheet>
 
-  <Sheet v-if="ui.ask" :title="ui.ask.title" :width="440" @close="answer(false)">
+  <Sheet v-if="ui.ask" :z="310" :title="ui.ask.title" :width="440" @close="answer(false)">
     <p v-if="ui.ask.message" class="msg">{{ ui.ask.message }}</p>
     <input
       v-if="ui.ask.value !== undefined"

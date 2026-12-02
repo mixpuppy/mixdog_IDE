@@ -29,7 +29,8 @@ function click(): void {
   background: var(--elevated);
   box-shadow: var(--shadow);
   border-left: 3px solid var(--accent);
-  z-index: 200;
+  /* over full-window views (local history, conflict resolver: 240-260) */
+  z-index: 290;
   user-select: text;
   line-height: 1.5;
 }
