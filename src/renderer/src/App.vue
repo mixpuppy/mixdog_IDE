@@ -23,6 +23,7 @@ import { mr } from './mr'
 import { conflictUi } from './conflicts'
 import { lh } from './localhistory'
 import './closeguard'
+import { goBack, goForward, reopenClosed } from './editnav'
 const BranchPopup = defineAsyncComponent(() => import('./components/git/BranchPopup.vue'))
 const TaskList = defineAsyncComponent(() => import('./components/TaskList.vue'))
 const GotoPopup = defineAsyncComponent(() => import('./components/GotoPopup.vue'))
@@ -31,6 +32,7 @@ const AiPanel = defineAsyncComponent(() => import('./components/AiPanel.vue'))
 const RunConfigDialog = defineAsyncComponent(() => import('./components/RunConfigDialog.vue'))
 const ProjectSettingsDialog = defineAsyncComponent(() => import('./components/ProjectSettingsDialog.vue'))
 const SetupDialog = defineAsyncComponent(() => import('./components/SetupDialog.vue'))
+const ShortcutsDialog = defineAsyncComponent(() => import('./components/ShortcutsDialog.vue'))
 const ConnectionDialog = defineAsyncComponent(() => import('./components/db/ConnectionDialog.vue'))
 const MergeRequestDialog = defineAsyncComponent(() => import('./components/git/MergeRequestDialog.vue'))
 const ConflictResolver = defineAsyncComponent(() => import('./components/git/ConflictResolver.vue'))
@@ -104,6 +106,11 @@ const KEYS: { match: (e: KeyboardEvent) => boolean; action: () => unknown }[] = 
   { match: (e) => e.shiftKey && e.key === 'F10', action: () => store.project && run(ide.info?.settings.run.tomcatHome ? 'run.start' : 'settings.run') },
   { match: (e) => e.shiftKey && e.key === 'F9', action: () => store.project && run(ide.info?.settings.run.tomcatHome ? 'run.debug' : 'settings.run') },
   { match: (e) => e.ctrlKey && e.key === 'F2', action: () => run('run.stop') },
+  // navigation history, reopen closed tab, shortcut guide
+  { match: (e) => e.ctrlKey && e.altKey && !e.shiftKey && e.key === 'ArrowLeft', action: () => goBack() },
+  { match: (e) => e.ctrlKey && e.altKey && !e.shiftKey && e.key === 'ArrowRight', action: () => goForward() },
+  { match: (e) => e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 't', action: () => reopenClosed() },
+  { match: (e) => e.ctrlKey && e.shiftKey && (e.key === '?' || e.key === '/' || e.code === 'Slash'), action: () => (store.dialog = 'shortcuts') },
   // debugger (only while stopped at a breakpoint; the editor has the same keys)
   { match: (e) => dbg.paused && !e.ctrlKey && !e.shiftKey && e.key === 'F9', action: resume },
   { match: (e) => dbg.paused && !e.ctrlKey && !e.shiftKey && e.key === 'F8', action: stepOver },
@@ -184,6 +191,7 @@ onBeforeUnmount(() => {
     <RunConfigDialog v-if="store.dialog === 'run' && ide.info" />
     <ConnectionDialog v-if="store.dialog === 'db'" />
     <SetupDialog v-if="store.dialog === 'setup'" />
+    <ShortcutsDialog v-if="store.dialog === 'shortcuts'" />
     <MergeRequestDialog v-if="mr.req && store.project" />
     <ConflictResolver v-if="conflictUi.open && store.project" />
     <LocalHistory v-if="lh.open" />

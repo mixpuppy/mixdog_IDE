@@ -6,6 +6,7 @@
 import { onMounted, onBeforeUnmount, ref, watch, computed } from 'vue'
 import { monaco, docs, currentTheme, editorRef, externalReload } from '../monaco'
 import { store, saveActive, closeTab, tabsOf, viewChanged } from '../store'
+import { trackCaret, goBack, goForward, reopenClosed } from '../editnav'
 import { sendSelectionToClaude } from '../ai'
 import { openMenu } from '../ui'
 import { dbg, canBreak, toggleBreakpoint, bpAt, editCondition, setEnabled, removeBreakpoint, trackEdits, resume, stepOver, stepInto, stepOut } from '../debug'
@@ -43,7 +44,11 @@ function report(): void {
 
 function show(path: string | null): void {
   if (!editor) return
-  if (shownPath && docs.has(shownPath)) views.set(shownPath, editor.saveViewState())
+  if (shownPath && docs.has(shownPath) && editor.getModel() === docs.get(shownPath)!.model) {
+    const v = editor.saveViewState()
+    views.set(shownPath, v)
+    docs.get(shownPath)!.viewState = v // so a reopened tab (Ctrl+Shift+T) comes back where it was
+  }
   shownPath = path
   const doc = path ? docs.get(path) : undefined
   editor.setModel(doc?.model ?? null)
@@ -56,6 +61,9 @@ function show(path: string | null): void {
     if (index() === store.activeGroup) {
       report()
       editor.focus()
+      // where the caret lands on opening is the first place "back" can return to
+      const p = editor.getPosition()
+      if (path && p) trackCaret(path, p.lineNumber, p.column)
     }
   }
 }
@@ -293,7 +301,12 @@ onMounted(() => {
   })
   editor.onDidChangeCursorPosition((e) => {
     if (index() === store.activeGroup) store.cursor = { line: e.position.lineNumber, col: e.position.column }
+    if (index() === store.activeGroup && shownPath && editor?.getModel() === docs.get(shownPath)?.model) trackCaret(shownPath, e.position.lineNumber, e.position.column)
   })
+  // IntelliJ: Ctrl+Alt+← / → back / forward, Ctrl+Shift+T reopen closed tab
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.LeftArrow, () => void goBack())
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Alt | monaco.KeyCode.RightArrow, () => void goForward())
+  editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyT, () => void reopenClosed())
   // cursor / selection / scroll of the shown file: kept on the document and saved with the project's tabs
   let viewTimer: ReturnType<typeof setTimeout> | undefined
   const keepView = (): void => {

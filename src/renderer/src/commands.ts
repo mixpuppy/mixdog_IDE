@@ -118,6 +118,22 @@ async function selectLines(line?: number, endLine?: number): Promise<void> {
   ed.focus()
 }
 
+register({ id: 'help.shortcuts', title: '단축키 안내', description: 'Show every keyboard shortcut', run: () => (store.dialog = 'shortcuts') })
+register({ id: 'nav.back', title: '뒤로 (이전 위치)', description: 'Go back to where the caret was before the last jump', run: () => import('./editnav').then((m) => m.goBack()) })
+register({ id: 'nav.forward', title: '앞으로', description: 'Go forward again after going back', run: () => import('./editnav').then((m) => m.goForward()) })
+register({ id: 'file.reopenClosed', title: '닫은 탭 다시 열기', description: 'Reopen the most recently closed editor tab', run: () => import('./editnav').then((m) => m.reopenClosed()) })
+register({
+  id: 'settings.autoSave',
+  title: '자동 저장 켜기/끄기',
+  description: 'Toggle auto save (on window blur / switching files). args: { on? }',
+  run: async (a) => {
+    const m = await import('./editnav')
+    m.setAutoSave(typeof a.on === 'boolean' ? a.on : !m.autoSave.on)
+    toast(`자동 저장 ${m.autoSave.on ? '켬' : '끔'}`, 'ok')
+    return { autoSave: m.autoSave.on }
+  }
+})
+
 register({
   id: 'editor.layout',
   title: '에디터 창 배치',

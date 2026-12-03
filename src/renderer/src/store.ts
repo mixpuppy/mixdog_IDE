@@ -81,7 +81,7 @@ export const store = reactive({
   selectedPath: null as string | null,
   /** what the main area shows: code editor or the Git graph */
   mainView: 'editor' as 'editor' | 'git',
-  dialog: null as null | 'project' | 'run' | 'db' | 'setup',
+  dialog: null as null | 'project' | 'run' | 'db' | 'setup' | 'shortcuts',
   windowFocused: true,
   maximized: false,
   cursor: { line: 1, col: 1 },
@@ -452,12 +452,16 @@ function removeTab(g: Group, path: string): void {
   pruneGroup(g)
 }
 
+/** set by editnav.ts: remembers closed tabs for Ctrl+Shift+T (kept out of this module to avoid an import cycle) */
+export const tabHooks = { beforeClose: null as null | ((path: string, group: number) => void) }
+
 export function closeTab(path: string, groupIndex = store.activeGroup): void {
   const g = store.groups[groupIndex]
   const tab = g?.tabs.find((t) => t.path === path)
   if (!g || !tab) return
   const last = tabsOf(path).length === 1
   if (last && tab.dirty && !confirm(`'${tab.name}' 의 변경 사항을 저장하지 않고 닫을까요?`)) return
+  tabHooks.beforeClose?.(path, groupIndex)
   removeTab(g, path)
   if (last) window.api.events.emit('file.close', { path, discardedChanges: tab.dirty })
 }

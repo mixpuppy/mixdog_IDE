@@ -24,7 +24,9 @@ function projectMenu(e: MouseEvent): void {
     ...(recent.length ? [{ label: '최근 프로젝트', header: true, sep: true } as MenuItem] : []),
     ...recent.map((p) => ({ label: p.name, hint: p.path, action: () => openRecent(p) })),
     ...(recent.length ? [{ label: '최근 프로젝트를 새 창에서', header: true, sep: true } as MenuItem] : []),
-    ...recent.slice(0, 4).map((p) => ({ label: `↗ ${p.name}`, hint: p.path, action: () => openRecent(p, true) }))
+    ...recent.slice(0, 4).map((p) => ({ label: `↗ ${p.name}`, hint: p.path, action: () => openRecent(p, true) })),
+    { label: '단축키 안내', hint: 'Ctrl+Shift+/', action: () => (store.dialog = 'shortcuts'), sep: true },
+    { label: '개발 환경 점검', action: () => (store.dialog = 'setup') }
   ]
   openMenu(new MouseEvent('contextmenu', { clientX: r.left, clientY: r.bottom + 4 }), items)
 }

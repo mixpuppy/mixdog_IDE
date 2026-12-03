@@ -48,6 +48,7 @@ const shortcuts: [string, string][] = [
           <span>{{ label }}</span>
           <kbd>{{ key }}</kbd>
         </div>
+        <button class="link-btn more" @click="store.dialog = 'shortcuts'">모든 단축키 보기 (Ctrl+Shift+/)</button>
       </div>
     </div>
   </div>
@@ -76,6 +77,10 @@ const shortcuts: [string, string][] = [
 .link-btn {
   font-size: 12px;
   color: var(--accent);
+}
+.link-btn.more {
+  margin-top: 6px;
+  align-self: flex-end;
 }
 .link-btn:hover {
   text-decoration: underline;
