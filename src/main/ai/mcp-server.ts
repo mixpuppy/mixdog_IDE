@@ -18,7 +18,6 @@ import { getProblems, formatProblems } from '../tools/problems'
 import { tomcatState } from '../tools/tomcat'
 import * as D from '../tools/db'
 
-const SOURCE = 'ai:claude'
 /** Load IDE tools upfront instead of behind Claude Code's tool search - Claude needs them on most turns. */
 const ALWAYS = { 'anthropic/alwaysLoad': true }
 let port = 0
@@ -32,27 +31,30 @@ const fail = (message: string): { content: { type: 'text'; text: string }[]; isE
   isError: true
 })
 
-async function project(ctx: WinCtx): Promise<{ path: string; name: string }> {
-  const state = (await invokeCommand('ide.state', {}, SOURCE, ctx)) as { project: { path: string; name: string } | null }
-  if (!state.project) throw new Error('IDE 에 열린 프로젝트가 없습니다')
-  return state.project
-}
+/** One server per request, bound to the IDE window the calling Claude session belongs to. */
+function buildServer(ctx: WinCtx, client: string): McpServer {
+  /** who is calling: ai:claude, ai:codex, ai:agy, ai:gemini */
+  const SOURCE = `ai:${client}`
 
-/** Wrap a tool handler: log it as an AI action and turn exceptions into tool errors. */
-function act<A>(ctx: WinCtx, name: string, fn: (args: A) => Promise<ReturnType<typeof text>>) {
-  return async (args: A) => {
-    publish('ai.tool', { tool: name, args }, SOURCE, scopeOf(ctx))
-    try {
-      // events published by the tool (build, Tomcat...) belong to this window's project
-      return await runInScope(scopeOf(ctx), () => fn(args))
-    } catch (e) {
-      return fail(e instanceof Error ? e.message : String(e))
+  async function project(ctx: WinCtx): Promise<{ path: string; name: string }> {
+    const state = (await invokeCommand('ide.state', {}, SOURCE, ctx)) as { project: { path: string; name: string } | null }
+    if (!state.project) throw new Error('IDE 에 열린 프로젝트가 없습니다')
+    return state.project
+  }
+
+  /** Wrap a tool handler: log it as an AI action and turn exceptions into tool errors. */
+  function act<A>(ctx: WinCtx, name: string, fn: (args: A) => Promise<ReturnType<typeof text>>) {
+    return async (args: A) => {
+      publish('ai.tool', { tool: name, args }, SOURCE, scopeOf(ctx))
+      try {
+        // events published by the tool (build, Tomcat...) belong to this window's project
+        return await runInScope(scopeOf(ctx), () => fn(args))
+      } catch (e) {
+        return fail(e instanceof Error ? e.message : String(e))
+      }
     }
   }
-}
 
-/** One server per request, bound to the IDE window the calling Claude session belongs to. */
-function buildServer(ctx: WinCtx): McpServer {
   const server = new McpServer(
     { name: 'mixdog-ide', version: '0.1.0' },
     {
@@ -71,7 +73,8 @@ function buildServer(ctx: WinCtx): McpServer {
       _meta: ALWAYS,
       title: 'IDE 상태',
       description:
-        'Open project, active file, cursor and selected text, open tabs (with unsaved flags), JDK, build tool, Tomcat state/URL, last build result.',
+        'Open project, what the main area shows (editor or Git view), active file, cursor and selected text, open tabs (with unsaved flags), ' +
+        'editor panes (numbered, each with its tabs and active file) and how they are split, tool windows, JDK, build tool, Tomcat state/URL, last build result.',
       annotations: { readOnlyHint: true }
     },
     act(ctx, 'get_ide_state', async () => text(await invokeCommand('ide.state', {}, SOURCE, ctx)))
@@ -115,12 +118,46 @@ function buildServer(ctx: WinCtx): McpServer {
       _meta: ALWAYS,
       title: '파일 열기',
       description: 'Open a file in the IDE editor for the user and move the cursor to a line (to show them something).',
-      inputSchema: { path: z.string(), line: z.number().int().min(1).optional() }
+      inputSchema: {
+        path: z.string(),
+        line: z.number().int().min(1).optional(),
+        end_line: z.number().int().min(1).optional().describe('select line..end_line to point the user at a block'),
+        pane: z.number().int().min(1).optional().describe('editor pane number from get_ide_state.editorPanes'),
+        split: z.enum(['right', 'down']).optional().describe('open it in a new pane beside / below the focused one')
+      }
     },
-    act(ctx, 'open_file', async ({ path, line }: { path: string; line?: number }) => {
-      await invokeCommand('editor.goto', { path, line: line ?? 1 }, SOURCE, ctx)
-      return text(`열었습니다: ${path}${line ? `:${line}` : ''}`)
+    act(ctx, 'open_file', async (a: { path: string; line?: number; end_line?: number; pane?: number; split?: 'right' | 'down' }) => {
+      const r = await invokeCommand('editor.layout', { action: 'open', path: a.path, line: a.line, endLine: a.end_line, pane: a.pane, split: a.split }, SOURCE, ctx)
+      return text({ opened: `${a.path}${a.line ? `:${a.line}` : ''}${a.end_line ? `-${a.end_line}` : ''}`, layout: r })
     })
+  )
+
+  server.registerTool(
+    'editor_layout',
+    {
+      _meta: ALWAYS,
+      title: '에디터 창 배치',
+      description:
+        'Arrange the editor the user is looking at: close a tab, focus a pane, or merge all panes back into one (unsplit). ' +
+        'Panes are numbered as in get_ide_state.editorPanes. Returns the resulting layout. Use open_file (with pane / split) to open files.',
+      inputSchema: {
+        action: z.enum(['close', 'focus', 'unsplit']),
+        path: z.string().optional().describe('for close: the file'),
+        pane: z.number().int().min(1).optional().describe('for close (default: every pane showing the file) and focus')
+      }
+    },
+    act(ctx, 'editor_layout', async (a: { action: string; path?: string; pane?: number }) => text(await invokeCommand('editor.layout', a, SOURCE, ctx)))
+  )
+
+  server.registerTool(
+    'get_git_state',
+    {
+      _meta: ALWAYS,
+      title: 'Git 상태',
+      description: 'Current branch, upstream, ahead/behind, staged / unstaged / conflicted files, merge or rebase in progress, and the IDE commit message box.',
+      annotations: { readOnlyHint: true }
+    },
+    act(ctx, 'get_git_state', async () => text(await invokeCommand('git.state', {}, SOURCE, ctx)))
   )
 
   server.registerTool(
@@ -335,7 +372,8 @@ function startMcpServer(): Promise<number> {
       req.setEncoding('utf-8')
       req.on('data', (c) => (body += c))
       req.on('end', async () => {
-        const server = buildServer(ctx)
+        const client = /^\/mcp\/(claude|codex|agy|gemini)\b/.exec(req.url)?.[1] ?? 'claude'
+        const server = buildServer(ctx, client)
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
         res.on('close', () => {
           transport.close()
@@ -364,7 +402,10 @@ export function mcpConfig(token: string): { mcpServers: Record<string, unknown> 
   return {
     mcpServers: {
       // not "ide": Claude Code reserves that name for its own JetBrains/VS Code integration and hides its tools
-      mixdog: { type: 'http', url: `http://127.0.0.1:${port}/mcp`, headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true }
+      mixdog: { type: 'http', url: `http://127.0.0.1:${port}/mcp/claude`, headers: { Authorization: `Bearer ${token}` }, alwaysLoad: true }
     }
   }
 }
+
+/** URL other agents (Codex, agy, Gemini CLI) connect to; the path names the client for the event log. */
+export const mcpUrl = (client: string): string => `http://127.0.0.1:${port}/mcp/${client}`

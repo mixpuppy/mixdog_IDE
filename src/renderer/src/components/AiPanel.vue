@@ -4,13 +4,26 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import Icon from './Icon.vue'
 import TerminalView from './TerminalView.vue'
 import {
-  ai, MODES, activeTab, checkAvailable, refreshSessions, newSession, openSession, forkSession, deleteSession,
+  ai, MODES, PROVIDER_TAG, activeTab, checkAvailable, refreshSessions, newSession, continueLatest, openSession, forkSession, deleteSession,
   closeTab, restartTab, starter, renameTab, cycleMode, savePrefs, ago, type AiTab, type SessionInfo
 } from '../ai'
 import { store, setEditorHidden } from '../store'
 import { openMenu } from '../ui'
 
 const views = ref<Record<string, InstanceType<typeof TerminalView>>>({})
+
+const installed = computed(() => ai.agents.filter((a) => a.path))
+
+/** "+" in the tab bar: which agent to start (only one installed: start it right away) */
+function newMenu(e: MouseEvent): void {
+  if (installed.value.length < 2) return newSession()
+  openMenu(e, [
+    ...installed.value.map((a) => ({ label: `${a.label} 새 세션`, action: () => newSession(a.id) })),
+    ...installed.value
+      .filter((a) => a.id !== 'claude')
+      .map((a, i) => ({ label: `${a.label} 최근 대화 이어서`, action: () => continueLatest(a.id as 'codex' | 'agy' | 'gemini'), sep: i === 0 }))
+  ])
+}
 
 function rowMenu(e: MouseEvent, s: SessionInfo): void {
   openMenu(e, [
@@ -181,16 +194,16 @@ function startResize(e: MouseEvent): void {
           @keydown.esc="editing = null"
           @blur="commitEdit(t)"
         />
-        <span v-else class="ttl">{{ t.title }}</span>
+        <span v-else class="ttl"><span v-if="PROVIDER_TAG[t.provider]" class="ptag" :class="t.provider">{{ PROVIDER_TAG[t.provider] }}</span>{{ t.title }}</span>
         <button class="x" title="탭 닫기 (대화는 목록에 남습니다)" @click.stop="closeTab(t.termId)"><Icon name="x" :size="10" /></button>
       </div>
-      <button class="newtab" title="새 세션" @click="newSession()"><Icon name="plus" :size="13" /></button>
+      <button class="newtab" title="새 세션 (AI 선택)" @click="newMenu($event)"><Icon name="plus" :size="13" /></button>
     </div>
 
     <!-- CLI missing -->
     <div v-if="ai.available === false" class="center">
-      <p><b>Claude Code 가 설치되어 있지 않습니다.</b></p>
-      <p class="dim">PowerShell 에서 아래 명령으로 설치한 뒤, 터미널에서 <code>claude</code> 를 실행해 구독 계정으로 한 번 로그인하고 [다시 확인]을 누르세요.</p>
+      <p><b>설치된 AI CLI 가 없습니다.</b></p>
+      <p class="dim">Claude Code 를 쓰려면 PowerShell 에서 아래 명령으로 설치한 뒤, 터미널에서 <code>claude</code> 를 실행해 구독 계정으로 한 번 로그인하고 [다시 확인]을 누르세요. Codex · Antigravity(agy) · Gemini CLI 가 설치돼 있어도 여기서 쓸 수 있습니다.</p>
       <p><code class="cmd" title="클릭하면 복사" @click="copyInstall">irm https://claude.ai/install.ps1 | iex</code></p>
       <button class="btn" :disabled="ai.checking" @click="checkAvailable(true)">{{ ai.checking ? '확인 중…' : '다시 확인' }}</button>
     </div>
@@ -202,6 +215,13 @@ function startResize(e: MouseEvent): void {
       <div v-show="ai.showList || !ai.tabs.length" class="list" :class="{ side: split }">
         <div class="start">
           <button class="primary-btn big" @click="newSession()"><Icon name="plus" :size="14" /> 새 세션</button>
+          <div v-if="installed.length > 1" class="mode-pick">
+            <span class="dim small">AI</span>
+            <select v-model="ai.provider" class="sel" @change="savePrefs()">
+              <option v-for="a in installed" :key="a.id" :value="a.id">{{ a.label }}</option>
+            </select>
+            <button v-if="ai.provider !== 'claude'" class="btn small" title="이 폴더에서 마지막으로 나눈 대화를 다시 엽니다" @click="continueLatest(ai.provider as 'codex' | 'agy' | 'gemini')">최근 대화 이어서</button>
+          </div>
           <div class="mode-pick">
             <span class="dim small">시작 모드</span>
             <select v-model="ai.startMode" class="sel" @change="savePrefs()">
@@ -214,7 +234,7 @@ function startResize(e: MouseEvent): void {
         </div>
 
         <div class="list-head">
-          <span class="section-label">{{ store.project.name }} 의 세션</span>
+          <span class="section-label">{{ store.project.name }} 의 Claude 세션</span>
           <span class="spacer" />
           <input v-model="filter" class="filter" placeholder="검색" spellcheck="false" />
           <button class="icon-btn sm" title="새로고침" @click="refreshSessions()"><Icon name="refresh" :size="13" /></button>
@@ -626,6 +646,22 @@ kbd {
 .term-wrap {
   flex: 1;
   min-height: 0;
+}
+.ptag {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 4px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--hover);
+  color: var(--text-dim);
+}
+.ptag.codex {
+  color: #10a37f;
+}
+.ptag.agy,
+.ptag.gemini {
+  color: #4285f4;
 }
 .row-actions .del {
   color: var(--text-dim);

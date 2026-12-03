@@ -6,7 +6,8 @@
  * all call `run(id, args)`, and every call is published as a `command` event,
  * so the AI can both see and repeat anything the user does.
  */
-import { store, openFile, closeTab, saveActive, openFolder, openFolderInNewWindow, showPanel, splitTab, unsplit } from './store'
+import { store, openFile, closeTab, saveActive, openFolder, openFolderInNewWindow, showPanel, splitTab, unsplit, type LayoutNode } from './store'
+import { nextTick } from 'vue'
 import { ide, emit, toast, loadProjectInfo } from './ide'
 import { docs, editorRef } from './monaco'
 import { layout, moveTool, resetLayout, TOOLS, type DockId, type ToolId } from './layout'
@@ -96,6 +97,64 @@ register({
   description: 'Return the current text of an open file. args: { path? }',
   run: (a) => docs.get((a.path as string) ?? store.activePath ?? '')?.model.getValue() ?? null
 })
+/** the editor split tree with panes numbered 1.. like editorPanes (sizes are relative weights) */
+function layoutTree(n: LayoutNode = store.editorLayout): unknown {
+  if (n.kind === 'leaf') return { pane: store.groups.findIndex((g) => g.id === n.groupId) + 1, size: +n.size.toFixed(3) }
+  return { split: n.dir === 'row' ? 'side-by-side' : 'stacked', size: +n.size.toFixed(3), children: n.children.map((c) => layoutTree(c)) }
+}
+const paneList = (): unknown =>
+  store.groups.map((g, i) => ({ pane: i + 1, activeFile: g.activePath, tabs: g.tabs.map((t) => t.path), focused: i === store.activeGroup }))
+
+async function selectLines(line?: number, endLine?: number): Promise<void> {
+  await nextTick()
+  await new Promise((r) => setTimeout(r, 60)) // a new pane's editor mounts first
+  const ed = editorRef.current
+  if (!ed || !line) return
+  const end = Math.max(line, endLine ?? line)
+  const model = ed.getModel()
+  if (endLine && model) ed.setSelection({ startLineNumber: line, startColumn: 1, endLineNumber: end, endColumn: model.getLineMaxColumn(Math.min(end, model.getLineCount())) })
+  else ed.setPosition({ lineNumber: line, column: 1 })
+  ed.revealLinesInCenter(line, end)
+  ed.focus()
+}
+
+register({
+  id: 'editor.layout',
+  title: '에디터 창 배치',
+  description:
+    'Arrange editor panes. args: { action: "open" | "close" | "focus" | "unsplit", path?, pane? (1-based), split? ("right" | "down"), line?, endLine? }',
+  run: async (a) => {
+    const pane = a.pane ? Number(a.pane) - 1 : null
+    if (pane !== null && !store.groups[pane]) throw new Error(`에디터 창 ${a.pane} 이(가) 없습니다 (1~${store.groups.length})`)
+    const path = a.path ? String(a.path) : null
+    switch (a.action) {
+      case 'open': {
+        if (!path) throw new Error('path 가 필요합니다')
+        await openFile(path, pane ?? store.activeGroup)
+        if (a.split === 'right' || a.split === 'down') splitTab(path, a.split === 'right' ? 'row' : 'column', store.activeGroup)
+        await selectLines(Number(a.line) || undefined, Number(a.endLine) || undefined)
+        break
+      }
+      case 'close': {
+        if (!path) throw new Error('path 가 필요합니다')
+        const where = pane !== null ? [store.groups[pane]] : store.groups.filter((g) => g.tabs.some((t) => t.path === path))
+        for (const g of where) closeTab(path, store.groups.indexOf(g))
+        break
+      }
+      case 'focus':
+        if (pane === null) throw new Error('pane 이 필요합니다')
+        store.activeGroup = pane
+        break
+      case 'unsplit':
+        unsplit()
+        break
+      default:
+        throw new Error(`알 수 없는 action: ${a.action}`)
+    }
+    return { editorPanes: paneList(), editorLayout: layoutTree() }
+  }
+})
+
 register({
   id: 'ide.state',
   title: 'IDE 상태',
@@ -113,7 +172,9 @@ register({
         ? { startLine: sel.startLineNumber, endLine: sel.endLineNumber, text: selectedText?.slice(0, 20000) }
         : null,
       openTabs: store.groups.flatMap((g) => g.tabs.map((t) => ({ path: t.path, unsaved: t.dirty }))).filter((t, i, a) => a.findIndex((x) => x.path === t.path) === i),
-      editorPanes: store.groups.map((g, i) => ({ pane: i + 1, activeFile: g.activePath, tabs: g.tabs.map((t) => t.path), focused: i === store.activeGroup })),
+      mainView: store.mainView,
+      editorPanes: paneList(),
+      editorLayout: layoutTree(),
       toolWindows: (['left', 'right', 'bottom'] as const).map((d) => ({ dock: d, tools: layout.docks[d], visible: layout.open[d] ? layout.active[d] : null })),
       jdk: ide.info?.jdk ?? null,
       buildTool: ide.info?.build.tool ?? null,
@@ -202,8 +263,10 @@ register({
   title: 'Git 상태',
   description: 'Current branch, upstream, ahead/behind, staged / unstaged / conflicted files, merge state, the commit message box',
   run: async () => {
-    await G.refresh(false)
-    return { status: G.git.status, commitMessage: G.git.commitMsg, selected: G.git.selected }
+    // read it directly: a refresh already running (file watcher) would make G.refresh return early
+    const status = store.project ? await window.api.git.status(store.project.path).catch(() => null) : null
+    void G.refresh(false)
+    return { status: status ?? (store.project ? '이 프로젝트는 Git 저장소가 아닙니다' : null), commitMessage: G.git.commitMsg, selected: G.git.selected }
   }
 })
 register({

@@ -31,7 +31,19 @@ export interface SessionInfo {
   lastPrompt: string
 }
 
+export type Provider = 'claude' | 'codex' | 'agy' | 'gemini'
+export interface AgentInfo {
+  id: Provider
+  label: string
+  path: string | null
+  install: string
+}
+/** short tag shown on tabs of agents other than Claude */
+export const PROVIDER_TAG: Record<Provider, string> = { claude: '', codex: 'Codex', agy: 'agy', gemini: 'Gemini' }
+
 export interface AiTab {
+  /** which CLI runs in this tab */
+  provider: Provider
   termId: string
   sessionId: string
   how: 'new' | 'resume' | 'fork'
@@ -46,11 +58,12 @@ export interface AiTab {
 }
 
 const PREF_KEY = 'mixdog.ai'
-function loadPrefs(): { startMode: AiMode; allowBypass: boolean; width: number } {
+function loadPrefs(): { startMode: AiMode; allowBypass: boolean; width: number; provider: Provider } {
+  const base = { startMode: 'default' as AiMode, allowBypass: true, width: 560, provider: 'claude' as Provider }
   try {
-    return { startMode: 'default', allowBypass: true, width: 560, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') }
+    return { ...base, ...JSON.parse(localStorage.getItem(PREF_KEY) ?? '{}') }
   } catch {
-    return { startMode: 'default', allowBypass: true, width: 560 }
+    return base
   }
 }
 const prefs = loadPrefs()
@@ -58,6 +71,10 @@ const prefs = loadPrefs()
 export const ai = reactive({
   available: null as null | boolean,
   checking: false,
+  /** Claude Code, Codex, Antigravity, Gemini CLI: which are installed */
+  agents: [] as AgentInfo[],
+  /** the agent "새 세션" starts */
+  provider: prefs.provider,
   cliPath: '',
   visible: false,
   width: prefs.width,
@@ -75,7 +92,7 @@ export const ai = reactive({
 
 export function savePrefs(): void {
   try {
-    localStorage.setItem(PREF_KEY, JSON.stringify({ startMode: ai.startMode, allowBypass: ai.allowBypass, width: ai.width }))
+    localStorage.setItem(PREF_KEY, JSON.stringify({ startMode: ai.startMode, allowBypass: ai.allowBypass, width: ai.width, provider: ai.provider }))
   } catch {
     /* storage unavailable */
   }
@@ -84,13 +101,17 @@ export function savePrefs(): void {
 export async function checkAvailable(manual = false): Promise<void> {
   ai.checking = true
   try {
-    const s = await window.api.ai.status()
-    ai.available = s.available
+    const [s, agents] = await Promise.all([window.api.ai.status(), window.api.ai.agents()])
+    ai.agents = agents as AgentInfo[]
     ai.cliPath = s.cliPath ?? ''
+    const installed = ai.agents.filter((a) => a.path)
+    ai.available = installed.length > 0
+    // the remembered agent was uninstalled: fall back to one that is there
+    if (installed.length && !installed.some((a) => a.id === ai.provider)) ai.provider = installed[0].id
     if (manual) {
       const { toast } = await import('./ide')
-      if (s.available) toast(`Claude Code 를 찾았습니다: ${s.cliPath}`, 'ok')
-      else toast('아직 Claude Code 를 찾지 못했습니다. 설치가 끝났는지 확인하세요.', 'error')
+      if (installed.length) toast(`찾은 AI: ${installed.map((a) => a.label).join(', ')}`, 'ok')
+      else toast('아직 설치된 AI CLI 를 찾지 못했습니다. 설치가 끝났는지 확인하세요.', 'error')
     }
   } finally {
     ai.checking = false
@@ -107,6 +128,7 @@ export async function refreshSessions(): Promise<void> {
     ai.sessions = (await window.api.ai.sessions(store.project.path)) as unknown as SessionInfo[]
     // keep tab titles in sync with Claude's own titles (auto title / /rename)
     for (const t of ai.tabs) {
+      if (t.provider !== 'claude') continue
       const s = ai.sessions.find((x) => x.id === t.sessionId)
       if (s && s.titleSource !== 'none') t.title = s.title
     }
@@ -117,19 +139,26 @@ export async function refreshSessions(): Promise<void> {
 
 export const activeTab = (): AiTab | undefined => ai.tabs.find((t) => t.termId === ai.active)
 
-function addTab(tab: Omit<AiTab, 'termId' | 'exited' | 'epoch' | 'cwd'>): void {
+function addTab(tab: Omit<AiTab, 'termId' | 'exited' | 'epoch' | 'cwd' | 'provider'> & { provider?: Provider }): void {
   if (!store.project) return
   savePrefs()
-  const t: AiTab = { ...tab, termId: `claude:${tab.sessionId}`, cwd: store.project.path, exited: null, epoch: 0 }
+  const provider = tab.provider ?? 'claude'
+  const t: AiTab = { ...tab, provider, termId: `${provider}:${tab.sessionId}`, cwd: store.project.path, exited: null, epoch: 0 }
   ai.tabs.push(t)
   ai.active = t.termId
   if (!ai.wide) ai.showList = false
   ai.visible = true
-  window.api.events.emit('ai.tab.open', { sessionId: t.sessionId, how: t.how, from: t.fromSessionId ?? null })
+  window.api.events.emit('ai.tab.open', { provider, sessionId: t.sessionId, how: t.how, from: t.fromSessionId ?? null })
 }
 
-export function newSession(): void {
-  addTab({ sessionId: crypto.randomUUID(), how: 'new', title: '새 세션' })
+/** New conversation with the chosen agent (default: the one picked in the panel). */
+export function newSession(provider: Provider = ai.provider): void {
+  addTab({ provider, sessionId: crypto.randomUUID(), how: 'new', title: '새 세션' })
+}
+
+/** Codex / agy / Gemini keep their own history: reopen the most recent conversation of this folder. */
+export function continueLatest(provider: Exclude<Provider, 'claude'>): void {
+  addTab({ provider, sessionId: crypto.randomUUID(), how: 'resume', title: '최근 대화' })
 }
 
 /** Open a past session in a tab (or switch to it if it's already open). */
@@ -195,6 +224,7 @@ export function restartTab(t: AiTab): void {
 export function starter(t: AiTab) {
   return (cols: number, rows: number): Promise<unknown> =>
     window.api.ai.start({
+      provider: t.provider,
       termId: t.termId,
       sessionId: t.sessionId,
       how: t.how,
@@ -210,9 +240,9 @@ export function starter(t: AiTab) {
 /** Rename via Claude Code's own /rename, so the Claude app sees the same name. */
 export function renameTab(t: AiTab, name: string): void {
   const n = name.replace(/[\r\n]/g, ' ').trim()
-  if (!n || t.exited !== null) return
+  if (!n) return
   t.title = n
-  window.api.ai.type(t.termId, `/rename ${n}\r`)
+  if (t.provider === 'claude' && t.exited === null) window.api.ai.type(t.termId, `/rename ${n}\r`)
 }
 
 /** Cycle Claude Code's permission mode in the active tab, exactly like Shift+Tab. */

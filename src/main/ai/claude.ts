@@ -14,6 +14,7 @@ import { homedir } from 'os'
 import { spawnTerm, writeTerm, killTerm } from '../core/pty'
 import { publish } from '../core/events'
 import { listSessions, deleteSession } from './sessions'
+import { findAgent, listAgents, agentLaunch, PROVIDERS, type Provider } from './agents'
 import { ctxOf, scopeOf, type WinCtx } from '../core/windows'
 
 /** a PATH value from the registry (REG_EXPAND_SZ: %VARS% expanded) */
@@ -95,6 +96,8 @@ export interface ClaudeStartOptions {
   permissionMode: 'default' | 'acceptEdits' | 'auto' | 'plan' | 'bypassPermissions'
   /** put "bypass permissions" into the Shift+Tab cycle */
   allowBypass: boolean
+  /** which CLI: Claude Code (default), Codex, Antigravity, Gemini CLI */
+  provider?: Provider
 }
 
 /** MCP config for one window: its token makes the IDE tools act on that window's project. */
@@ -111,9 +114,22 @@ async function writeMcpConfig(ctx: WinCtx): Promise<string> {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+/** Codex / Antigravity / Gemini CLI in the same kind of tab, connected to the same IDE tools. */
+async function startOther(o: ClaudeStartOptions, owner: WebContents, ctx: WinCtx, p: Exclude<Provider, 'claude'>): Promise<void> {
+  const exe = findAgent(p)
+  const label = PROVIDERS.find((x) => x.id === p)!.label
+  if (!exe) throw new Error(`${label} 을(를) 찾을 수 없습니다`)
+  const { ensureMcpServer, mcpUrl } = await import('./mcp-server')
+  await ensureMcpServer()
+  const { args, env } = agentLaunch(p, { how: o.how, permissionMode: o.permissionMode, mcpUrl: mcpUrl(p), token: ctx.mcpToken, ctxId: ctx.id })
+  spawnTerm({ id: o.termId, kind: p, file: exe, args, env, cwd: o.cwd, cols: o.cols, rows: o.rows, owner })
+  publish('ai.session.start', { provider: p, how: o.how, cwd: o.cwd, permissionMode: o.permissionMode }, `ai:${p}`, scopeOf(ctx))
+}
+
 export async function startClaude(o: ClaudeStartOptions, owner: WebContents): Promise<void> {
   const ctx = ctxOf(owner)
   if (!ctx) throw new Error('IDE 창을 찾을 수 없습니다')
+  if (o.provider && o.provider !== 'claude') return startOther(o, owner, ctx, o.provider)
   const exe = findClaude()
   if (!exe) throw new Error('Claude Code 를 찾을 수 없습니다')
   if (!UUID.test(o.sessionId) || (o.fromSessionId && !UUID.test(o.fromSessionId))) throw new Error('잘못된 세션 ID')
@@ -127,6 +143,7 @@ export async function startClaude(o: ClaudeStartOptions, owner: WebContents): Pr
   publish('ai.session.start', { sessionId: o.sessionId, how: o.how, from: o.fromSessionId, cwd: o.cwd, permissionMode: o.permissionMode }, 'ai:claude', scopeOf(ctx))
 }
 
+ipcMain.handle('ai:agents', () => listAgents())
 ipcMain.handle('ai:status', () => {
   const cliPath = findClaude()
   return { available: !!cliPath, cliPath }

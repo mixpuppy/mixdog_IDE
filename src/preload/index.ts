@@ -118,7 +118,9 @@ const api = {
       rows: number
       permissionMode: string
       allowBypass: boolean
+      provider?: string
     }) => invoke('ai:start', o),
+    agents: () => invoke<{ id: string; label: string; path: string | null; install: string }[]>('ai:agents'),
     stop: (termId: string) => invoke('ai:stop', termId),
     type: (termId: string, text: string) => invoke('ai:type', termId, text),
     sessions: (projectPath: string) => invoke<Obj[]>('ai:sessions', projectPath),
