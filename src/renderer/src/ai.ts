@@ -57,6 +57,7 @@ const prefs = loadPrefs()
 
 export const ai = reactive({
   available: null as null | boolean,
+  checking: false,
   cliPath: '',
   visible: false,
   width: prefs.width,
@@ -80,10 +81,20 @@ export function savePrefs(): void {
   }
 }
 
-export async function checkAvailable(): Promise<void> {
-  const s = await window.api.ai.status()
-  ai.available = s.available
-  ai.cliPath = s.cliPath ?? ''
+export async function checkAvailable(manual = false): Promise<void> {
+  ai.checking = true
+  try {
+    const s = await window.api.ai.status()
+    ai.available = s.available
+    ai.cliPath = s.cliPath ?? ''
+    if (manual) {
+      const { toast } = await import('./ide')
+      if (s.available) toast(`Claude Code 를 찾았습니다: ${s.cliPath}`, 'ok')
+      else toast('아직 Claude Code 를 찾지 못했습니다. 설치가 끝났는지 확인하세요.', 'error')
+    }
+  } finally {
+    ai.checking = false
+  }
 }
 
 export async function refreshSessions(): Promise<void> {

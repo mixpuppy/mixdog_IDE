@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { store, openFolder, openFolderInNewWindow, openRecent } from '../store'
-import { openMenu, type MenuItem } from '../ui'
+import { openMenu, confirmSheet, type MenuItem } from '../ui'
 import { ide } from '../ide'
 import { run } from '../commands'
 import { ai } from '../ai'
@@ -41,6 +41,12 @@ const tomcatLabel = computed(() => {
   return t ? `Tomcat ${t.version}` : 'Tomcat 설정'
 })
 const busy = computed(() => ide.building || ide.tomcat !== 'stopped')
+
+/** Settings (JDK, build tool, Tomcat) are kept per project: with none open, say so and offer to open one. */
+async function settings(): Promise<void> {
+  if (store.project) return void run('settings.project')
+  if (await confirmSheet('프로젝트 설정', 'JDK·빌드 도구·Tomcat 실행 구성은 프로젝트마다 따로 저장됩니다.\n프로젝트 폴더를 먼저 열면 상단에 Tomcat 실행 버튼과 설정이 나타납니다.', '폴더 열기')) openFolder()
+}
 
 /** ▶ with no Tomcat configured opens the run configuration instead. */
 function start(debug: boolean): void {
@@ -100,7 +106,7 @@ function start(debug: boolean): void {
       <button class="ai-btn" :class="{ on: ai.visible }" title="Claude (Ctrl+Shift+A)" @click="ai.visible = !ai.visible">
         ✦ <span>Claude</span><span v-if="ai.tabs.some((t) => t.exited === null)" class="dot" /><span v-if="ai.tabs.length > 1" class="count">{{ ai.tabs.length }}</span>
       </button>
-      <button class="icon-btn" title="프로젝트 설정 (Ctrl+Alt+Shift+S)" @click="store.project && run('settings.project')"><Icon name="settings" /></button>
+      <button class="icon-btn" title="프로젝트 설정 (Ctrl+Alt+Shift+S)" @click="settings"><Icon name="settings" /></button>
     </div>
   </header>
 </template>

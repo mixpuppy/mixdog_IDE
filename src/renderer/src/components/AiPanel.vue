@@ -10,6 +10,10 @@ import {
 import { store, setEditorHidden } from '../store'
 
 const views = ref<Record<string, InstanceType<typeof TerminalView>>>({})
+
+function copyInstall(): void {
+  void navigator.clipboard.writeText('irm https://claude.ai/install.ps1 | iex').then(() => import('../ide').then((m) => m.toast('설치 명령을 복사했습니다. PowerShell 에 붙여 넣으세요.', 'ok')))
+}
 const root = ref<HTMLElement>()
 
 /** At this width the session list fits beside the conversation instead of replacing it. */
@@ -176,8 +180,9 @@ function startResize(e: MouseEvent): void {
     <!-- CLI missing -->
     <div v-if="ai.available === false" class="center">
       <p><b>Claude Code 가 설치되어 있지 않습니다.</b></p>
-      <p class="dim">Claude Code 를 설치하고 터미널에서 <code>claude</code> 를 실행해 구독 계정으로 한 번 로그인한 뒤 [다시 확인]을 누르세요.</p>
-      <button class="btn" @click="checkAvailable">다시 확인</button>
+      <p class="dim">PowerShell 에서 아래 명령으로 설치한 뒤, 터미널에서 <code>claude</code> 를 실행해 구독 계정으로 한 번 로그인하고 [다시 확인]을 누르세요.</p>
+      <p><code class="cmd" title="클릭하면 복사" @click="copyInstall">irm https://claude.ai/install.ps1 | iex</code></p>
+      <button class="btn" :disabled="ai.checking" @click="checkAvailable(true)">{{ ai.checking ? '확인 중…' : '다시 확인' }}</button>
     </div>
 
     <div v-else-if="!store.project" class="center dim">프로젝트를 먼저 열어 주세요.</div>
@@ -610,6 +615,13 @@ kbd {
 .term-wrap {
   flex: 1;
   min-height: 0;
+}
+.cmd {
+  cursor: pointer;
+  user-select: all;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--hover);
 }
 .center {
   flex: 1;

@@ -8,6 +8,7 @@
  */
 import { app, ipcMain, type WebContents } from 'electron'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { execFileSync } from 'child_process'
 import { join, delimiter } from 'path'
 import { homedir } from 'os'
 import { spawnTerm, writeTerm, killTerm } from '../core/pty'
@@ -15,14 +16,57 @@ import { publish } from '../core/events'
 import { listSessions } from './sessions'
 import { ctxOf, scopeOf, type WinCtx } from '../core/windows'
 
+/** a PATH value from the registry (REG_EXPAND_SZ: %VARS% expanded) */
+function regPath(key: string): string[] {
+  try {
+    const out = execFileSync('reg', ['query', key, '/v', 'Path'], { encoding: 'utf-8', windowsHide: true, timeout: 3000 })
+    const m = /Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i.exec(out)
+    if (!m) return []
+    return m[1].trim().split(';').map((d) => d.replace(/%([^%]+)%/g, (all, v: string) => process.env[v] ?? all)).filter(Boolean)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Programs installed after the IDE started (Claude Code, Node, Git, JDK) are on the PATH in the
+ * registry, not in this process's copy: merge the current user + system PATH back in so they are
+ * found (and the terminals and Claude started from here see them too) without restarting the IDE.
+ */
+export function refreshPath(): void {
+  if (process.platform !== 'win32') return
+  const now = (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)
+  const seen = new Set(now.map((d) => d.toLowerCase()))
+  const add = [...regPath('HKCU\\Environment'), ...regPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment')].filter((d) => {
+    const k = d.toLowerCase()
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  if (add.length) process.env['PATH'] = [...now, ...add].join(delimiter)
+}
+
 export function findClaude(): string | null {
+  refreshPath()
+  const local = process.env['LOCALAPPDATA'] ?? ''
+  const roaming = process.env['APPDATA'] ?? ''
   const candidates = [
+    // native installer (irm https://claude.ai/install.ps1 | iex)
     join(homedir(), '.local', 'bin', 'claude.exe'),
-    join(process.env['APPDATA'] ?? '', 'npm', 'claude.cmd'),
-    join(process.env['LOCALAPPDATA'] ?? '', 'Programs', 'claude', 'claude.exe')
+    // npm i -g @anthropic-ai/claude-code
+    join(roaming, 'npm', 'claude.cmd'),
+    join(local, 'Programs', 'claude', 'claude.exe'),
+    // winget, scoop, volta, pnpm, nvm-windows
+    join(local, 'Microsoft', 'WinGet', 'Links', 'claude.exe'),
+    join(homedir(), 'scoop', 'shims', 'claude.exe'),
+    join(homedir(), 'scoop', 'shims', 'claude.cmd'),
+    join(local, 'Volta', 'bin', 'claude.exe'),
+    join(local, 'Volta', 'bin', 'claude.cmd'),
+    join(local, 'pnpm', 'claude.cmd'),
+    ...(process.env['NVM_SYMLINK'] ? [join(process.env['NVM_SYMLINK'], 'claude.cmd')] : [])
   ]
   for (const dir of (process.env['PATH'] ?? '').split(delimiter)) {
-    candidates.push(join(dir, 'claude.exe'), join(dir, 'claude.cmd'))
+    if (dir) candidates.push(join(dir, 'claude.exe'), join(dir, 'claude.cmd'))
   }
   return candidates.find((p) => p && existsSync(p)) ?? null
 }
