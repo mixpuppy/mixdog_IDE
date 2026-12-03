@@ -13,7 +13,7 @@ import { join, delimiter } from 'path'
 import { homedir } from 'os'
 import { spawnTerm, writeTerm, killTerm } from '../core/pty'
 import { publish } from '../core/events'
-import { listSessions } from './sessions'
+import { listSessions, deleteSession } from './sessions'
 import { ctxOf, scopeOf, type WinCtx } from '../core/windows'
 
 /** a PATH value from the registry (REG_EXPAND_SZ: %VARS% expanded) */
@@ -140,3 +140,4 @@ ipcMain.handle('ai:stop', (e, termId: string) => killTerm(e.sender, termId))
 "). */
 ipcMain.handle('ai:type', (e, termId: string, text: string) => writeTerm(e.sender, termId, text))
 ipcMain.handle('ai:sessions', (_e, projectPath: string) => listSessions(projectPath))
+ipcMain.handle('ai:deleteSession', (_e, projectPath: string, id: string) => deleteSession(projectPath, id))

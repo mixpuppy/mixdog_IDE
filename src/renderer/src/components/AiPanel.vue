@@ -4,12 +4,22 @@ import { ref, computed, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import Icon from './Icon.vue'
 import TerminalView from './TerminalView.vue'
 import {
-  ai, MODES, activeTab, checkAvailable, refreshSessions, newSession, openSession, forkSession,
+  ai, MODES, activeTab, checkAvailable, refreshSessions, newSession, openSession, forkSession, deleteSession,
   closeTab, restartTab, starter, renameTab, cycleMode, savePrefs, ago, type AiTab, type SessionInfo
 } from '../ai'
 import { store, setEditorHidden } from '../store'
+import { openMenu } from '../ui'
 
 const views = ref<Record<string, InstanceType<typeof TerminalView>>>({})
+
+function rowMenu(e: MouseEvent, s: SessionInfo): void {
+  openMenu(e, [
+    { label: '열기', action: () => openRow(s) },
+    { label: '분기', action: () => forkSession(s) },
+    { label: '세션 ID 복사', action: () => void navigator.clipboard.writeText(s.id) },
+    { label: '삭제…', action: () => void deleteSession(s), sep: true }
+  ])
+}
 
 function copyInstall(): void {
   void navigator.clipboard.writeText('irm https://claude.ai/install.ps1 | iex').then(() => import('../ide').then((m) => m.toast('설치 명령을 복사했습니다. PowerShell 에 붙여 넣으세요.', 'ok')))
@@ -214,7 +224,7 @@ function startResize(e: MouseEvent): void {
           <div v-if="!filtered.length" class="empty dim small">
             {{ ai.loadingSessions ? '불러오는 중…' : filter ? '검색 결과가 없습니다' : '아직 이 프로젝트에서 나눈 대화가 없습니다' }}
           </div>
-          <div v-for="s in filtered" :key="s.id" class="row" @click="openRow(s)">
+          <div v-for="s in filtered" :key="s.id" class="row" @click="openRow(s)" @contextmenu.prevent="rowMenu($event, s)">
             <div class="row-main">
               <div class="row-title">
                 <span v-if="openIds.has(s.id)" class="live" title="탭에서 열려 있음" />
@@ -230,6 +240,7 @@ function startResize(e: MouseEvent): void {
             <div class="row-actions">
               <button class="btn small" title="이 대화를 이어서 열기" @click.stop="openRow(s)">{{ openIds.has(s.id) ? '보기' : '열기' }}</button>
               <button class="btn small" title="복사본으로 분기 - 원래 대화는 그대로 두고 여기서부터 다른 방향으로" @click.stop="forkSession(s)">분기</button>
+              <button class="icon-btn sm del" title="세션 삭제 (휴지통으로)" @click.stop="deleteSession(s)"><Icon name="trash" :size="13" /></button>
             </div>
           </div>
         </div>
@@ -615,6 +626,12 @@ kbd {
 .term-wrap {
   flex: 1;
   min-height: 0;
+}
+.row-actions .del {
+  color: var(--text-dim);
+}
+.row-actions .del:hover {
+  color: var(--red);
 }
 .cmd {
   cursor: pointer;

@@ -7,7 +7,8 @@
  * well-known record shapes (titles, user prompts) and degrades gracefully.
  * Resuming itself goes through the official `claude --resume <id>`.
  */
-import { promises as fs } from 'fs'
+import { promises as fs, existsSync } from 'fs'
+import { shell } from 'electron'
 import { join, basename } from 'path'
 import { homedir } from 'os'
 
@@ -111,6 +112,22 @@ async function readSession(file: string): Promise<SessionInfo | null> {
     entrypoint: entrypoint || 'cli',
     lastPrompt: lastPrompt.replace(/\s+/g, ' ').slice(0, 160)
   }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Delete a conversation: its transcript (and the folder Claude Code keeps beside it for
+ * subagents / large tool results) goes to the Recycle Bin, so a mistake can still be undone.
+ */
+export async function deleteSession(projectPath: string, id: string): Promise<void> {
+  if (!UUID.test(id)) throw new Error('잘못된 세션 ID')
+  const dir = projectSessionDir(projectPath)
+  const file = join(dir, `${id}.jsonl`)
+  if (!existsSync(file)) throw new Error('세션 파일이 이미 없습니다')
+  await shell.trashItem(file)
+  const side = join(dir, id)
+  if (existsSync(side)) await shell.trashItem(side).catch(() => undefined)
 }
 
 export async function listSessions(projectPath: string): Promise<SessionInfo[]> {

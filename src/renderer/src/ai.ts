@@ -160,6 +160,29 @@ export function closeTab(termId: string): void {
   setTimeout(refreshSessions, 500)
 }
 
+/** Delete a conversation from the list (its transcript goes to the Recycle Bin). */
+export async function deleteSession(s: SessionInfo): Promise<void> {
+  if (!store.project) return
+  const { confirmSheet } = await import('./ui')
+  const { toast } = await import('./ide')
+  const tab = ai.tabs.find((t) => t.sessionId === s.id)
+  const app = s.entrypoint === 'claude-desktop' ? '\nClaude 앱에서 시작한 대화라 Claude 앱 목록에는 이름이 남을 수 있습니다 (열면 내용이 없습니다).' : ''
+  const open = tab ? '\n탭에서 열려 있어 탭도 닫습니다.' : ''
+  if (!(await confirmSheet('세션 삭제', `'${s.title}' 대화를 삭제합니다.\n대화 기록 파일은 휴지통으로 옮겨지므로 필요하면 되살릴 수 있습니다.${open}${app}`, '삭제', true))) return
+  if (tab) {
+    closeTab(tab.termId)
+    await new Promise((r) => setTimeout(r, 600)) // let the CLI let go of the transcript
+  }
+  try {
+    await window.api.ai.deleteSession(store.project.path, s.id)
+    ai.sessions = ai.sessions.filter((x) => x.id !== s.id)
+    toast('세션을 삭제했습니다 (휴지통에서 되살릴 수 있습니다)', 'ok')
+  } catch (e) {
+    toast(`세션을 삭제하지 못했습니다: ${(e as Error).message}`, 'error')
+  }
+  void refreshSessions()
+}
+
 /** After the process exited: start it again on the same session (continues the conversation). */
 export function restartTab(t: AiTab): void {
   t.how = 'resume'

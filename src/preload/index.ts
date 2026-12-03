@@ -117,7 +117,8 @@ const api = {
     }) => invoke('ai:start', o),
     stop: (termId: string) => invoke('ai:stop', termId),
     type: (termId: string, text: string) => invoke('ai:type', termId, text),
-    sessions: (projectPath: string) => invoke<Obj[]>('ai:sessions', projectPath)
+    sessions: (projectPath: string) => invoke<Obj[]>('ai:sessions', projectPath),
+    deleteSession: (projectPath: string, id: string) => invoke('ai:deleteSession', projectPath, id)
   },
   /** Project search: file list, Find in Path, Replace in Path */
   /** debugger (JDWP to Tomcat's debug port) */
