@@ -5,7 +5,7 @@
  */
 import { onMounted, onBeforeUnmount, ref, watch, computed } from 'vue'
 import { monaco, docs, currentTheme, editorRef, externalReload } from '../monaco'
-import { store, saveActive, closeTab, tabsOf } from '../store'
+import { store, saveActive, closeTab, tabsOf, viewChanged } from '../store'
 import { sendSelectionToClaude } from '../ai'
 import { openMenu } from '../ui'
 import { dbg, canBreak, toggleBreakpoint, bpAt, editCondition, setEnabled, removeBreakpoint, trackEdits, resume, stepOver, stepInto, stepOut } from '../debug'
@@ -294,6 +294,20 @@ onMounted(() => {
   editor.onDidChangeCursorPosition((e) => {
     if (index() === store.activeGroup) store.cursor = { line: e.position.lineNumber, col: e.position.column }
   })
+  // cursor / selection / scroll of the shown file: kept on the document and saved with the project's tabs
+  let viewTimer: ReturnType<typeof setTimeout> | undefined
+  const keepView = (): void => {
+    clearTimeout(viewTimer)
+    viewTimer = setTimeout(() => {
+      if (!editor || !shownPath || !docs.has(shownPath) || editor.getModel() !== docs.get(shownPath)!.model) return
+      const v = editor.saveViewState()
+      docs.get(shownPath)!.viewState = v
+      views.set(shownPath, v)
+      viewChanged()
+    }, 500)
+  }
+  editor.onDidChangeCursorSelection(keepView)
+  editor.onDidScrollChange(keepView)
 
   show(group.value?.activePath ?? null)
 })

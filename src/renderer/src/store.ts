@@ -1,5 +1,5 @@
-import { reactive } from 'vue'
-import { createDoc, disposeDoc, docs, externalReload } from './monaco'
+import { reactive, watch } from 'vue'
+import { createDoc, disposeDoc, docs, externalReload, type Doc } from './monaco'
 import { showTool, type ToolId } from './layout'
 
 /** Error toast without importing ide.ts (which imports this module): goes through the event bus. */
@@ -86,7 +86,9 @@ export const store = reactive({
   maximized: false,
   cursor: { line: 1, col: 1 },
   eol: 'LF',
-  language: ''
+  language: '',
+  /** bumped when an editor's cursor / scroll moves (saved with the project's tabs) */
+  viewTick: 0
 })
 
 // other IDE windows share localStorage: keep the recent list in sync with them
@@ -103,12 +105,151 @@ function saveRecent(): void {
 }
 
 export function setProject(p: Project): void {
+  const changed = store.project?.path.toLowerCase() !== p.path.toLowerCase()
   store.project = p
   store.recent = [p, ...store.recent.filter((r) => r.path !== p.path)].slice(0, 8)
   saveRecent()
   document.title = `${p.name} - mixdog IDE`
   window.api.events.emit('project.open', { path: p.path, name: p.name })
+  if (changed) void restoreSession(p)
 }
+
+/* ---- open editor tabs per project: saved as they change, reopened with the project ----
+ * the tabs of each pane, how the panes are split (and their sizes), and per file the cursor,
+ * selection and scroll position */
+type SavedLayout = { kind: 'leaf'; group: number; size: number } | { kind: 'split'; dir: 'row' | 'column'; size: number; children: SavedLayout[] }
+interface Session {
+  groups: { files: string[]; active: string | null }[]
+  activeGroup: number
+  layout: SavedLayout
+  views: Record<string, unknown>
+}
+/** first version: one list of files */
+interface SessionV1 {
+  files: string[]
+  active: string | null
+}
+const sessionKey = (projectPath: string): string => `mixdog.session:${projectPath.toLowerCase()}`
+/** the project whose tabs may be saved now (not while its saved tabs are still being reopened) */
+let sessionOwner: string | null = null
+
+function under(path: string, root: string): boolean {
+  const p = path.toLowerCase().replace(/\//g, '\\')
+  const r = root.toLowerCase().replace(/\//g, '\\').replace(/\\$/, '')
+  return p.startsWith(r + '\\')
+}
+
+/** an editor pane moved its cursor / scrolled: the view state goes into the saved session */
+export function viewChanged(): void {
+  store.viewTick++
+}
+
+function saveSession(): void {
+  const p = store.project
+  if (!p || sessionOwner !== p.path) return
+  const groups = store.groups.map((g) => {
+    const files = g.tabs.map((t) => t.path).filter((f) => under(f, p.path))
+    return { files, active: g.activePath && files.includes(g.activePath) ? g.activePath : files[files.length - 1] ?? null }
+  })
+  const index = new Map(store.groups.map((g, i) => [g.id, i]))
+  const conv = (n: LayoutNode): SavedLayout =>
+    n.kind === 'leaf' ? { kind: 'leaf', group: index.get(n.groupId) ?? 0, size: n.size } : { kind: 'split', dir: n.dir, size: n.size, children: n.children.map(conv) }
+  const views: Record<string, unknown> = {}
+  for (const g of groups) for (const f of g.files) if (!(f in views) && docs.get(f)?.viewState) views[f] = docs.get(f)!.viewState
+  const session: Session = { groups, activeGroup: store.activeGroup, layout: conv(store.editorLayout), views }
+  try {
+    localStorage.setItem(sessionKey(p.path), JSON.stringify(session))
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function readSession(p: Project): Session | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(sessionKey(p.path)) ?? 'null') as Session | SessionV1 | null
+    if (!raw) return null
+    if ('files' in raw) return { groups: [{ files: raw.files, active: raw.active }], activeGroup: 0, layout: { kind: 'leaf', group: 0, size: 1 }, views: {} }
+    return raw
+  } catch {
+    return null
+  }
+}
+
+async function restoreSession(p: Project): Promise<void> {
+  sessionOwner = null
+  const s = readSession(p)
+  const gone = (): boolean => store.project?.path !== p.path // another project was opened meanwhile
+  if (s && s.groups.some((g) => g.files.length)) {
+    // the window shows no tabs yet: rebuild the panes as they were; else add the files to this pane
+    const fresh = store.groups.every((g) => !g.tabs.length)
+    const saved = fresh ? s.groups : [{ files: s.groups.flatMap((g) => g.files), active: s.groups[s.activeGroup]?.active ?? null }]
+    const built: Group[] = fresh ? saved.map(() => newGroup()) : [store.groups[store.activeGroup] ?? store.groups[0]]
+    for (let i = 0; i < saved.length; i++) {
+      for (const f of saved[i].files) {
+        if (gone()) return
+        const had = docs.has(f)
+        if (!(await loadTab(built[i], f, true))) continue // deleted since: just left out
+        const v = s.views[f]
+        if (v && !had) docs.get(f)!.viewState = v as Doc['viewState']
+      }
+    }
+    if (gone()) return
+    built.forEach((g, i) => {
+      const a = saved[i].active
+      g.activePath = a && g.tabs.some((t) => t.path === a) ? a : g.tabs[g.tabs.length - 1]?.path ?? null
+    })
+    if (fresh) {
+      const keep = built.filter((g) => g.tabs.length)
+      if (keep.length) {
+        // panes whose files are all gone are dropped, and the layout closes up around them
+        const conv = (n: SavedLayout): LayoutNode | null => {
+          if (n.kind === 'leaf') {
+            const g = built[n.group]
+            return g && g.tabs.length ? { kind: 'leaf', groupId: g.id, size: n.size } : null
+          }
+          const children = n.children.map(conv).filter((c): c is LayoutNode => !!c)
+          if (!children.length) return null
+          if (children.length === 1) return { ...children[0], size: n.size }
+          return { kind: 'split', dir: n.dir, size: n.size, children }
+        }
+        const layout = conv(s.layout)
+        const inLayout = new Set<number>()
+        const collect = (n: LayoutNode): void => (n.kind === 'leaf' ? void inLayout.add(n.groupId) : n.children.forEach(collect))
+        if (layout) collect(layout)
+        if (layout && keep.every((g) => inLayout.has(g.id))) {
+          store.groups.splice(0, store.groups.length, ...keep)
+          store.editorLayout = layout
+        } else {
+          // layout does not match the panes (edited by hand?): everything in one pane
+          const one = keep[0]
+          for (const g of keep.slice(1)) for (const t of g.tabs) if (!one.tabs.some((x) => x.path === t.path)) one.tabs.push(t)
+          store.groups.splice(0, store.groups.length, one)
+          store.editorLayout = { kind: 'leaf', groupId: one.id, size: 1 }
+        }
+        const want = built[s.activeGroup]
+        store.activeGroup = Math.max(0, want ? store.groups.indexOf(want) : 0)
+      }
+    }
+    store.selectedPath = store.activePath
+  }
+  sessionOwner = p.path
+  saveSession()
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => [
+    store.project?.path,
+    store.activeGroup,
+    store.viewTick,
+    store.groups.map((g) => g.tabs.map((t) => t.path).join('|') + '>' + g.activePath).join('#'),
+    JSON.stringify(store.editorLayout)
+  ],
+  () => {
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(saveSession, 300)
+  }
+)
 
 /** Where to open a project when this window already shows one (IntelliJ asks the same). */
 async function openHere(p: Project): Promise<void> {
@@ -162,22 +303,28 @@ export async function openFile(path: string, groupIndex = store.activeGroup): Pr
   // opening a file (from the tree, a shortcut or Claude) brings the editor back
   if (store.editorHidden) setEditorHidden(false)
   const g = store.groups[groupIndex] ?? store.groups[0]
-  if (!g.tabs.find((t) => t.path === path)) {
-    if (!docs.has(path)) {
-      let content: string
-      try {
-        content = await window.api.fs.readFile(path)
-      } catch (e) {
-        notify(`파일을 열 수 없습니다: ${path} (${e})`)
-        return
-      }
-      if (!docs.has(path)) createDoc(path, content)
-    }
-    g.tabs.push({ path, name: path.split(/[\\/]/).pop() ?? path, dirty: isDirty(path) })
-    window.api.events.emit('file.open', { path, lines: docs.get(path)?.model.getLineCount() })
-  }
+  if (!(await loadTab(g, path))) return
   g.activePath = path
   store.activeGroup = store.groups.indexOf(g)
+}
+
+/** Add a tab for the file to the group (reading it if needed); false if it cannot be read. */
+async function loadTab(g: Group, path: string, quiet = false): Promise<boolean> {
+  if (g.tabs.find((t) => t.path === path)) return true
+  if (!docs.has(path)) {
+    let content: string
+    try {
+      content = await window.api.fs.readFile(path)
+    } catch (e) {
+      if (!quiet) notify(`파일을 열 수 없습니다: ${path} (${e})`)
+      return false
+    }
+    if (!docs.has(path)) createDoc(path, content)
+  }
+  if (g.tabs.find((t) => t.path === path)) return true
+  g.tabs.push({ path, name: path.split(/[\\/]/).pop() ?? path, dirty: isDirty(path) })
+  window.api.events.emit('file.open', { path, lines: docs.get(path)?.model.getLineCount() })
+  return true
 }
 
 /** All tabs (in every group) showing this file. */
