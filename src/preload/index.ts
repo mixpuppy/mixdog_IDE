@@ -69,6 +69,10 @@ const api = {
   maven: {
     download: () => invoke<string>('maven:download')
   },
+  /** first-run check: Git, JDKs, Tomcats, Claude Code */
+  env: {
+    check: () => invoke<{ git: { version: string; path: string } | null; jdks: Obj[]; tomcats: Obj[]; claude: string | null }>('env:check')
+  },
   tomcat: {
     list: () => invoke<Obj[]>('tomcat:list'),
     download: (major: number) => invoke<Obj | null>('tomcat:download', major),

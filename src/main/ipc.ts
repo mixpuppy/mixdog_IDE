@@ -18,6 +18,7 @@ import { ctxOf, runInScope, scopeOf } from './core/windows'
 import { syncWatchers } from './core/watcher'
 import * as D from './tools/db'
 import * as LH from './tools/localhistory'
+import { checkEnv } from './tools/setup'
 
 /**
  * Wrap a handler: it runs in the sender window's project scope (so its events reach only that
@@ -97,6 +98,7 @@ handle('maven:download', async () => downloadMaven())
 
 /* ---------- Tomcat ---------- */
 handle('tomcat:list', async () => listTomcats())
+handle('env:check', async () => checkEnv())
 handle('tomcat:download', async (major: number) => downloadTomcat(major))
 handle('tomcat:add', async () => {
   const dir = await browseFolder('Tomcat 폴더 선택')

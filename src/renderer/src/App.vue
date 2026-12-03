@@ -30,6 +30,7 @@ const GitView = defineAsyncComponent(() => import('./components/git/GitView.vue'
 const AiPanel = defineAsyncComponent(() => import('./components/AiPanel.vue'))
 const RunConfigDialog = defineAsyncComponent(() => import('./components/RunConfigDialog.vue'))
 const ProjectSettingsDialog = defineAsyncComponent(() => import('./components/ProjectSettingsDialog.vue'))
+const SetupDialog = defineAsyncComponent(() => import('./components/SetupDialog.vue'))
 const ConnectionDialog = defineAsyncComponent(() => import('./components/db/ConnectionDialog.vue'))
 const MergeRequestDialog = defineAsyncComponent(() => import('./components/git/MergeRequestDialog.vue'))
 const ConflictResolver = defineAsyncComponent(() => import('./components/git/ConflictResolver.vue'))
@@ -40,6 +41,15 @@ const aiMounted = ref(ai.visible)
 watch(() => ai.visible, (v) => v && (aiMounted.value = true))
 
 window.api.initialProject().then((p) => p && setProject(p))
+// first run on this PC: check Git / JDK / Tomcat / Claude Code once
+try {
+  if (!localStorage.getItem('mixdog.setupSeen')) {
+    localStorage.setItem('mixdog.setupSeen', '1')
+    setTimeout(() => !store.dialog && (store.dialog = 'setup'), 800)
+  }
+} catch {
+  /* storage unavailable */
+}
 window.api.window.onFocus((f) => (store.windowFocused = f))
 // the page's own focus too: if the window focus event from Windows never arrives, the UI still wakes up
 window.addEventListener('focus', () => {
@@ -173,6 +183,7 @@ onBeforeUnmount(() => {
     <ProjectSettingsDialog v-if="store.dialog === 'project' && ide.info" />
     <RunConfigDialog v-if="store.dialog === 'run' && ide.info" />
     <ConnectionDialog v-if="store.dialog === 'db'" />
+    <SetupDialog v-if="store.dialog === 'setup'" />
     <MergeRequestDialog v-if="mr.req && store.project" />
     <ConflictResolver v-if="conflictUi.open && store.project" />
     <LocalHistory v-if="lh.open" />

@@ -81,7 +81,7 @@ export const store = reactive({
   selectedPath: null as string | null,
   /** what the main area shows: code editor or the Git graph */
   mainView: 'editor' as 'editor' | 'git',
-  dialog: null as null | 'project' | 'run' | 'db',
+  dialog: null as null | 'project' | 'run' | 'db' | 'setup',
   windowFocused: true,
   maximized: false,
   cursor: { line: 1, col: 1 },
@@ -251,16 +251,59 @@ watch(
   }
 )
 
+/**
+ * Leaving a project in this window: its tabs are saved with it and closed, so the next project
+ * starts from its own tabs (unsaved files are saved or dropped first, as the user says).
+ */
+async function closeProjectTabs(): Promise<boolean> {
+  const dirty = [...new Set(store.groups.flatMap((g) => g.tabs.filter((t) => t.dirty).map((t) => t.path)))]
+  if (dirty.length) {
+    const { chooseSheet } = await import('./ui')
+    const names = dirty.map((f) => f.split(/[\\/]/).pop()).join(', ')
+    const i = await chooseSheet('저장하지 않은 변경', `저장하지 않은 파일이 ${dirty.length}개 있습니다: ${names}\n프로젝트를 바꾸기 전에 어떻게 할까요?`, ['저장하고 전환', '저장하지 않고 전환'])
+    if (i === null) return false
+    if (i === 0) {
+      for (const f of dirty) {
+        const doc = docs.get(f)
+        if (!doc) continue
+        try {
+          await window.api.fs.writeFile(f, doc.model.getValue())
+          doc.savedVersion = doc.model.getAlternativeVersionId()
+          for (const t of tabsOf(f)) t.dirty = false
+        } catch (e) {
+          notify(`저장하지 못했습니다: ${f} (${e})`)
+          return false
+        }
+      }
+    }
+  }
+  clearTimeout(saveTimer)
+  saveSession() // the old project's tabs as they are now
+  sessionOwner = null // closing them must not overwrite that
+  const paths = [...new Set(store.groups.flatMap((g) => g.tabs.map((t) => t.path)))]
+  const g = newGroup()
+  store.groups.splice(0, store.groups.length, g)
+  store.editorLayout = { kind: 'leaf', groupId: g.id, size: 1 }
+  store.activeGroup = 0
+  store.selectedPath = null
+  for (const f of paths) {
+    disposeDoc(f)
+    window.api.events.emit('file.close', { path: f, reason: 'project.switch' })
+  }
+  return true
+}
+
 /** Where to open a project when this window already shows one (IntelliJ asks the same). */
 async function openHere(p: Project): Promise<void> {
   if (store.project && store.project.path.toLowerCase() !== p.path.toLowerCase()) {
     const { chooseSheet } = await import('./ui')
-    const i = await chooseSheet('프로젝트 열기', `'${p.name}' 을(를) 어디에서 열까요?`, ['새 창', '이 창'])
+    const i = await chooseSheet('프로젝트 열기', `'${p.name}' 을(를) 어디에서 열까요?\n(이 창에서 열면 지금 열린 탭은 '${store.project.name}' 에 저장해 두고 닫습니다)`, ['새 창', '이 창'])
     if (i === null) return
     if (i === 0) {
       await window.api.newWindow(p.path)
       return
     }
+    if (!(await closeProjectTabs())) return
   }
   setProject(p)
 }

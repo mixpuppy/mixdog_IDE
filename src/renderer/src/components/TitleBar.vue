@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import Icon from './Icon.vue'
 import { store, openFolder, openFolderInNewWindow, openRecent } from '../store'
-import { openMenu, confirmSheet, type MenuItem } from '../ui'
+import { openMenu, chooseSheet, type MenuItem } from '../ui'
 import { ide } from '../ide'
 import { run } from '../commands'
 import { ai } from '../ai'
@@ -45,7 +45,9 @@ const busy = computed(() => ide.building || ide.tomcat !== 'stopped')
 /** Settings (JDK, build tool, Tomcat) are kept per project: with none open, say so and offer to open one. */
 async function settings(): Promise<void> {
   if (store.project) return void run('settings.project')
-  if (await confirmSheet('프로젝트 설정', 'JDK·빌드 도구·Tomcat 실행 구성은 프로젝트마다 따로 저장됩니다.\n프로젝트 폴더를 먼저 열면 상단에 Tomcat 실행 버튼과 설정이 나타납니다.', '폴더 열기')) openFolder()
+  const i = await chooseSheet('설정', 'JDK·빌드 도구·Tomcat 실행 구성은 프로젝트마다 따로 저장됩니다.\n프로젝트 폴더를 먼저 열면 상단에 Tomcat 실행 버튼과 설정이 나타납니다.', ['개발 환경 점검', '폴더 열기'])
+  if (i === 0) store.dialog = 'setup'
+  else if (i === 1) void openFolder()
 }
 
 /** ▶ with no Tomcat configured opens the run configuration instead. */

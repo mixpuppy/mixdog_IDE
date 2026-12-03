@@ -41,6 +41,8 @@ const shortcuts: [string, string][] = [
         </button>
       </div>
 
+      <button class="link-btn" @click="store.dialog = 'setup'">개발 환경 점검 (Git · JDK · Tomcat · Claude Code)</button>
+
       <div class="card keys">
         <div v-for="[label, key] in shortcuts" :key="label" class="key-row">
           <span>{{ label }}</span>
@@ -70,6 +72,13 @@ const shortcuts: [string, string][] = [
   align-items: center;
   gap: 14px;
   padding: 32px 0;
+}
+.link-btn {
+  font-size: 12px;
+  color: var(--accent);
+}
+.link-btn:hover {
+  text-decoration: underline;
 }
 .logo {
   width: 96px;
