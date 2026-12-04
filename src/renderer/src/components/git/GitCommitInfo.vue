@@ -2,7 +2,8 @@
 /** Right panel for a selected commit: message, author, parents, changed files. */
 import { computed, ref } from 'vue'
 import GitFileList from './GitFileList.vue'
-import { git, select, openCommitDiff, refsAt, newBranch, checkout, cherryPick, revert } from '../../git'
+import { git, select, openCommitDiff, refsAt, newBranch, checkout, cherryPick, revert, commitFileMenu, exportChangedZip, type FileChange } from '../../git'
+import { store } from '../../store'
 import { toast } from '../../ide'
 
 const d = computed(() => git.detail)
@@ -53,6 +54,19 @@ function resetSplit(): void {
   }
 }
 
+/** files as they are after this commit (deleted ones have nothing to export) */
+function zip(only?: FileChange): void {
+  const c = d.value
+  if (!c) return
+  const files = (only ? [only] : c.files).filter((f) => f.x !== 'D').map((f) => ({ path: f.path, rev: c.hash }))
+  const base = only ? only.path.split('/').pop()!.replace(/\.[^.]*$/, '') : (store.project?.name ?? 'changes')
+  void exportChangedZip(files, `${base}-${c.hash.slice(0, 7)}.zip`)
+}
+function fileMenu(e: MouseEvent, f: FileChange): void {
+  const c = d.value
+  if (c) commitFileMenu(e, f, { diff: () => openCommitDiff(c, f), zipAll: () => zip(), zipOne: () => zip(f) })
+}
+
 function copy(text: string): void {
   navigator.clipboard.writeText(text).then(() => toast('복사됨', 'ok'))
 }
@@ -90,9 +104,10 @@ function copy(text: string): void {
     <div class="sec-head">
       변경된 파일 {{ d.files.length }}
       <span v-if="d.parents.length > 1" class="dim"> · 첫 번째 부모 기준</span>
+      <button v-if="d.files.length" class="zip-btn" title="이 커밋 뒤의 내용으로 변경 파일을 ZIP 에 담아 저장합니다 (삭제된 파일 제외)" @click="zip()">ZIP</button>
     </div>
     <div class="scroll">
-      <GitFileList :files="d.files" letter="x" :active-path="git.diff?.path" @open="openCommitDiff(d, $event)" @menu="() => {}" />
+      <GitFileList :files="d.files" letter="x" :active-path="git.diff?.path" @open="openCommitDiff(d, $event)" @menu="fileMenu" />
     </div>
     </div>
   </div>
@@ -221,5 +236,21 @@ function copy(text: string): void {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.zip-btn {
+  margin-left: auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.zip-btn:hover {
+  color: var(--text);
+  background: var(--hover);
 }
 </style>

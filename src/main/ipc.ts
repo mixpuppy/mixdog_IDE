@@ -1,5 +1,5 @@
 /** IPC handlers for project settings, JDK / Maven / Tomcat, build and run. */
-import { ipcMain, dialog, shell, BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, shell, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'fs'
 import { join, basename, dirname, sep } from 'path'
 import { publish, history } from './core/events'
@@ -183,6 +183,15 @@ handle('git:log', async (p: string, limit?: number, scope?: 'all' | 'current', c
 handle('git:commit', async (p: string, hash: string) => G.commitDetail(p, hash))
 handle('git:commits', async (p: string, hashes: string[]) => G.commitsChanges(p, hashes))
 handle('git:fileAt', async (p: string, rev: string, path: string) => G.fileAt(p, rev, path))
+handle('git:exportZip', async (p: string, files: { path: string; rev: string }[], name: string) => {
+  const win = BrowserWindow.getFocusedWindow()
+  const opts = { title: '변경 파일 ZIP 저장', defaultPath: join(app.getPath('downloads'), name), filters: [{ name: 'ZIP', extensions: ['zip'] }] }
+  const r = await (win ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
+  if (r.canceled || !r.filePath) return null
+  const out = await G.exportZip(p, files, r.filePath)
+  shell.showItemInFolder(r.filePath)
+  return { ...out, path: r.filePath }
+})
 handle('git:diffText', async (p: string, spec: G.DiffSpec, context: number, ignoreWs: boolean) => G.diffText(p, spec, context, ignoreWs))
 handle('git:applyHunk', async (p: string, spec: G.DiffSpec, context: number, index: number, header: string, action: 'stage' | 'unstage' | 'discard') =>
   G.applyHunk(p, spec, context, index, header, action)

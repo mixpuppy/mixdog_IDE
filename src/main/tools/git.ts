@@ -12,6 +12,7 @@ import { watch, existsSync, statSync, readFileSync, writeFileSync, mkdirSync, ty
 import { join, isAbsolute, resolve, dirname, relative } from 'path'
 import { shell } from 'electron'
 import { publish } from '../core/events'
+import { makeZip } from './zip'
 import { allWindows } from '../core/windows'
 
 const US = '\x1f'
@@ -512,6 +513,23 @@ export async function applyHunk(
  * Content of a file at a revision. rev: "WORKTREE" (disk), "INDEX" (staged), or a commit-ish.
  * Returns null when the file does not exist there; `binary` when it is not text.
  */
+/** Write files as they are at the given revisions into a zip (repo-relative folders kept). */
+export async function exportZip(projectPath: string, files: { path: string; rev: string }[], dest: string): Promise<{ count: number; skipped: string[] }> {
+  const root = await needRoot(projectPath)
+  const entries: { name: string; data: Buffer }[] = []
+  const skipped: string[] = []
+  for (const f of files) {
+    try {
+      entries.push({ name: f.path, data: Buffer.from(await git(root, ['show', `${f.rev}:${f.path}`], { raw: true }), 'latin1') })
+    } catch {
+      skipped.push(f.path)
+    }
+  }
+  if (!entries.length) throw new Error('내보낼 파일이 없습니다 (모두 삭제된 파일입니다).')
+  writeFileSync(dest, makeZip(entries))
+  return { count: entries.length, skipped }
+}
+
 export async function fileAt(projectPath: string, rev: string, path: string): Promise<{ text: string | null; binary: boolean }> {
   const root = await needRoot(projectPath)
   let buf: Buffer

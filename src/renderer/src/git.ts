@@ -3,9 +3,9 @@
  * All reads/writes go through window.api.git (main/tools/git.ts).
  */
 import { reactive, watch } from 'vue'
-import { store } from './store'
+import { store, openFile } from './store'
 import { toast, ide } from './ide'
-import { confirmSheet, promptText, showError, chooseSheet } from './ui'
+import { confirmSheet, promptText, showError, chooseSheet, openMenu } from './ui'
 import { explainGitError } from './giterrors'
 import { startTask, endTask } from './tasks'
 import { showTool } from './layout'
@@ -271,6 +271,35 @@ export function closeFileHistory(): void {
 }
 
 /** From the editor's annotation: open the commit in the Git view with this file's change shown. */
+/** absolute path of a repo-relative file */
+export function repoPath(rel: string): string {
+  const root = (git.status?.root ?? store.project?.path ?? '').replace(/[\\/]+$/, '')
+  return `${root}/${rel}`.replace(/\//g, '\\')
+}
+
+/** Zip the files as they are after the picked commit(s): newest version of each, deleted ones left out. */
+export async function exportChangedZip(files: { path: string; rev: string }[], name: string): Promise<void> {
+  if (!store.project) return
+  const list = files.filter((f) => f.rev)
+  if (!list.length) return toast('내보낼 파일이 없습니다 (모두 삭제된 파일입니다).', 'info')
+  const safe = name.replace(/[\\/:*?"<>|]+/g, '_')
+  const r = await window.api.git.exportZip(store.project.path, list, safe)
+  if (!r) return
+  toast(`${r.count}개 파일을 ZIP 으로 저장했습니다${r.skipped.length ? ` (${r.skipped.length}개 건너뜀)` : ''}: ${r.path}`, 'ok')
+}
+
+/** Right-click on a file of a commit (or of several commits). */
+export function commitFileMenu(e: MouseEvent, f: FileChange, opts: { diff: () => void; zipAll: () => void; zipOne: () => void }): void {
+  const gone = f.x === 'D'
+  openMenu(e, [
+    { label: '에디터에서 열기', hint: gone ? '삭제된 파일' : '현재 파일', disabled: gone, action: () => openFile(repoPath(f.path)) },
+    { label: '변경 내용 보기', action: opts.diff },
+    { label: '경로 복사', sep: true, action: () => navigator.clipboard.writeText(f.path).then(() => toast('복사됨', 'ok')) },
+    { label: '이 파일만 ZIP 으로 저장…', disabled: gone, action: opts.zipOne },
+    { label: '변경 파일 전체 ZIP 으로 저장…', action: opts.zipAll }
+  ])
+}
+
 export async function showCommitFile(hash: string, abs: string): Promise<void> {
   if (!store.project) return
   showGitView()

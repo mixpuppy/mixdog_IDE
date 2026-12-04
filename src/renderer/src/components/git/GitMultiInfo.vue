@@ -2,11 +2,25 @@
 /** Right panel when several commits are picked (Ctrl / Shift click): their changes together, like IntelliJ. */
 import { computed } from 'vue'
 import GitFileList from './GitFileList.vue'
-import { git, select, openCombinedDiff, type FileChange, type RangeFile } from '../../git'
+import { git, select, openCombinedDiff, commitFileMenu, exportChangedZip, type FileChange, type RangeFile } from '../../git'
+import { store } from '../../store'
 
 const c = computed(() => git.combined)
 const open = (f: FileChange): void => openCombinedDiff(f as RangeFile)
 const day = (t: number): string => new Date(t).toLocaleDateString()
+
+/** newest version of each file across the picked commits (head = last commit that touched it); deleted ones left out */
+function zip(only?: RangeFile): void {
+  const cc = c.value
+  if (!cc) return
+  const files = ((only ? [only] : cc.files) as RangeFile[]).filter((f) => f.x !== 'D').map((f) => ({ path: f.path, rev: f.head }))
+  const newest = cc.commits[0]?.hash.slice(0, 7) ?? ''
+  const base = only ? only.path.split('/').pop()!.replace(/\.[^.]*$/, '') : `${store.project?.name ?? 'changes'}-커밋${cc.commits.length}개`
+  void exportChangedZip(files, `${base}-${newest}.zip`)
+}
+function fileMenu(e: MouseEvent, f: FileChange): void {
+  commitFileMenu(e, f, { diff: () => open(f), zipAll: () => zip(), zipOne: () => zip(f as RangeFile) })
+}
 </script>
 
 <template>
@@ -26,10 +40,11 @@ const day = (t: number): string => new Date(t).toLocaleDateString()
       <div class="sec-head">
         변경된 파일 {{ c?.files.length ?? '' }}
         <span class="dim"> · 처음 바뀌기 전 → 마지막으로 바뀐 뒤</span>
+        <button v-if="c?.files.length" class="zip-btn" title="파일마다 마지막으로 바뀐 뒤의 내용(최신 상태)만 ZIP 에 담아 저장합니다 (삭제된 파일 제외)" @click="zip()">ZIP</button>
       </div>
       <div v-if="!c" class="loading">불러오는 중…</div>
       <div v-else class="scroll">
-        <GitFileList :files="c.files" letter="x" :active-path="git.diff?.path" @open="open" @menu="() => {}" />
+        <GitFileList :files="c.files" letter="x" :active-path="git.diff?.path" @open="open" @menu="fileMenu" />
       </div>
     </div>
   </div>
@@ -118,5 +133,21 @@ const day = (t: number): string => new Date(t).toLocaleDateString()
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.zip-btn {
+  margin-left: auto;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.zip-btn:hover {
+  color: var(--text);
+  background: var(--hover);
 }
 </style>
