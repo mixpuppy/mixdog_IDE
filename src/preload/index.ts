@@ -32,7 +32,8 @@ const api = {
     openFolder: (): Promise<{ path: string; name: string } | null> => invoke('fs:openFolder'),
     readDir: (dir: string): Promise<{ name: string; path: string; isDir: boolean }[]> => invoke('fs:readDir', dir),
     readFile: (path: string): Promise<string> => invoke('fs:readFile', path),
-    writeFile: (path: string, content: string, kind: 'save' | 'restore' = 'save'): Promise<boolean> => invoke('fs:writeFile', path, content, kind)
+    writeFile: (path: string, content: string, kind: 'save' | 'restore' = 'save'): Promise<boolean> => invoke('fs:writeFile', path, content, kind),
+    rename: (from: string, newName: string): Promise<string> => invoke('fs:rename', from, newName)
   },
   /** Local history: a copy of each file per change, kept a week (see main/tools/localhistory.ts) */
   history: {

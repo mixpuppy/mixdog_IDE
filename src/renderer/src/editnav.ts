@@ -137,7 +137,7 @@ export function setAutoSave(on: boolean): void {
   }
 }
 
-async function saveFile(path: string): Promise<void> {
+export async function saveFile(path: string): Promise<void> {
   const doc = docs.get(path)
   if (!doc || doc.model.getAlternativeVersionId() === doc.savedVersion) return
   const version = doc.model.getAlternativeVersionId()

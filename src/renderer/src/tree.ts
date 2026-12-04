@@ -13,6 +13,10 @@ export const tree = reactive({
   expanded: new Set<string>(),
   /** file to scroll into view once its row exists */
   reveal: null as string | null,
+  /** path (normalized) whose row shows the rename box */
+  renaming: null as string | null,
+  /** bumped to re-read the whole tree (after a rename) */
+  refresh: 0,
   /** follow the active editor automatically */
   autoFollow: (() => {
     try {
@@ -42,6 +46,17 @@ export function revealInTree(path: string | null = store.activePath): void {
   }
   store.selectedPath = path
   tree.reveal = norm(path)
+}
+
+/** A renamed folder keeps its own (and its subfolders') expanded state. */
+export function moveExpanded(from: string, to: string): void {
+  const f = norm(from)
+  for (const p of [...tree.expanded]) {
+    if (p === f || p.startsWith(f + '\\')) {
+      tree.expanded.delete(p)
+      tree.expanded.add(norm(to) + p.slice(f.length))
+    }
+  }
 }
 
 /** Collapse every folder (IntelliJ "Collapse All"). */

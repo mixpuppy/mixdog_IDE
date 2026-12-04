@@ -2,9 +2,11 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import Icon from './Icon.vue'
 import FileIcon from './FileIcon.vue'
-import { store, openFile } from '../store'
-import { tree, isExpanded, setExpanded, samePath, normPath } from '../tree'
-import { openMenu } from '../ui'
+import { store, openFile, movePaths } from '../store'
+import { saveFile } from '../editnav'
+import { tree, isExpanded, setExpanded, samePath, normPath, moveExpanded } from '../tree'
+import { openMenu, chooseSheet } from '../ui'
+import { toast } from '../ide'
 import { showFileHistory, showFolderHistory } from '../localhistory'
 
 interface Entry {
@@ -67,6 +69,59 @@ function toggle(): void {
   setExpanded(props.entry.path, !open.value)
 }
 
+/* ---- rename (F2 / right click) ---- */
+const editing = computed(() => tree.renaming === normPath(props.entry.path))
+const draft = ref('')
+const box = ref<HTMLInputElement | null>(null)
+watch(editing, async (on) => {
+  if (!on) return
+  done = false
+  draft.value = props.entry.name
+  await nextTick()
+  const el = box.value
+  if (!el) return
+  el.focus()
+  // like IntelliJ: the name without its extension is selected
+  const dot = props.entry.isDir ? -1 : props.entry.name.lastIndexOf('.')
+  el.setSelectionRange(0, dot > 0 ? dot : props.entry.name.length)
+})
+
+let done = false
+async function commit(): Promise<void> {
+  if (done) return
+  done = true
+  const name = draft.value.trim()
+  tree.renaming = null
+  if (!name || name === props.entry.name) return
+  const from = props.entry.path
+  const low = from.toLowerCase()
+  const open = store.groups.flatMap((g) => g.tabs).filter((t) => t.path.toLowerCase() === low || t.path.toLowerCase().startsWith(low + '\\'))
+  const dirty = [...new Set(open.filter((t) => t.dirty).map((t) => t.path))]
+  if (dirty.length) {
+    const pick = await chooseSheet(`저장하지 않은 파일이 ${dirty.length}개 있습니다`, '이름을 바꾸기 전에 저장합니다.', ['저장하고 이름 바꾸기'])
+    if (pick !== 0) return
+    for (const p of dirty) await saveFile(p)
+  }
+  try {
+    const to = await window.api.fs.rename(from, name)
+    if (props.entry.isDir) moveExpanded(from, to)
+    await movePaths(from, to)
+    store.selectedPath = to
+    tree.refresh++
+    toast(`이름을 바꿨습니다: ${name}`, 'ok')
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error')
+  }
+}
+function cancel(): void {
+  done = true
+  tree.renaming = null
+}
+function startRename(): void {
+  done = false
+  tree.renaming = normPath(props.entry.path)
+}
+
 function menu(e: MouseEvent): void {
   store.selectedPath = props.entry.path
   const p = props.entry.path
@@ -74,7 +129,8 @@ function menu(e: MouseEvent): void {
     props.entry.isDir
       ? { label: '로컬 히스토리 (이 폴더)', hint: '최근 7일 변경', action: () => showFolderHistory(p) }
       : { label: '로컬 히스토리', hint: '저장·외부 변경 기록', action: () => showFileHistory(p) },
-    { label: '탐색기에서 열기', action: () => void window.api.reveal(p), sep: true },
+    { label: '이름 바꾸기…', hint: 'F2', action: startRename, sep: true },
+    { label: '탐색기에서 열기', action: () => void window.api.reveal(p) },
     { label: '경로 복사', action: () => void navigator.clipboard.writeText(p) }
   ])
 }
@@ -95,7 +151,19 @@ function menu(e: MouseEvent): void {
     </span>
     <Icon v-if="entry.isDir" name="folder" :size="15" class="folder" />
     <FileIcon v-else :name="entry.name" />
-    <span class="name">{{ entry.name }}</span>
+    <input
+      v-if="editing"
+      ref="box"
+      v-model="draft"
+      class="rename"
+      spellcheck="false"
+      @click.stop
+      @keydown.enter.prevent="commit"
+      @keydown.esc.prevent="cancel"
+      @keydown.stop
+      @blur="commit"
+    />
+    <span v-else class="name">{{ entry.name }}</span>
     <span v-if="holdsActive" class="dot" />
   </div>
   <template v-if="open && children">
@@ -171,6 +239,18 @@ function menu(e: MouseEvent): void {
 .folder {
   color: #5ea8f2;
   flex-shrink: 0;
+}
+.rename {
+  flex: 1;
+  min-width: 60px;
+  height: 20px;
+  padding: 0 4px;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
 }
 .name {
   overflow: hidden;

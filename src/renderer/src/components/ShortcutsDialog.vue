@@ -37,6 +37,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ['탭 닫기 (가운데 클릭도 가능)', 'Ctrl + F4'],
       ['닫은 탭 다시 열기', 'Ctrl + Shift + T'],
       ['프로젝트 창', 'Alt + 1'],
+      ['이름 바꾸기 (프로젝트 트리에서)', 'F2 / Shift + F6'],
       ['Git 화면', 'Alt + 9'],
       ['터미널', 'Alt + F12'],
       ['브랜치 팝업', 'Ctrl + Shift + `'],

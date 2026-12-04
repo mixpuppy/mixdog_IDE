@@ -452,6 +452,37 @@ function removeTab(g: Group, path: string): void {
   pruneGroup(g)
 }
 
+/**
+ * A file or folder was renamed / moved on disk: open tabs under it follow to the new path
+ * (content, unsaved edits and caret kept; the buffer is re-created because its URI is the path).
+ */
+export async function movePaths(from: string, to: string): Promise<void> {
+  const low = (p: string): string => p.replace(/\//g, '\\').toLowerCase()
+  const f = low(from)
+  const under = (p: string): boolean => low(p) === f || low(p).startsWith(f + '\\')
+  const map = (p: string): string => to + p.slice(from.length)
+  const olds = [...docs.keys()].filter(under)
+  for (const old of olds) {
+    const d = docs.get(old)!
+    const nd = createDoc(map(old), d.model.getValue())
+    nd.savedVersion = d.model.getAlternativeVersionId() === d.savedVersion ? nd.model.getAlternativeVersionId() : -1
+    nd.viewState = d.viewState
+  }
+  for (const g of store.groups) {
+    for (const t of g.tabs) {
+      if (!under(t.path)) continue
+      const np = map(t.path)
+      if (g.activePath === t.path) g.activePath = np
+      t.path = np
+      t.name = np.split(/[\\/]/).pop() ?? np
+    }
+  }
+  if (store.selectedPath && under(store.selectedPath)) store.selectedPath = map(store.selectedPath)
+  // the editors switch to the new buffers first
+  await new Promise((r) => setTimeout(r, 50))
+  for (const old of olds) if (!tabsOf(old).length) disposeDoc(old)
+}
+
 /** set by editnav.ts: remembers closed tabs for Ctrl+Shift+T (kept out of this module to avoid an import cycle) */
 export const tabHooks = { beforeClose: null as null | ((path: string, group: number) => void) }
 

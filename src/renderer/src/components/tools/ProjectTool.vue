@@ -4,7 +4,7 @@ import Icon from '../Icon.vue'
 import TreeNode from '../TreeNode.vue'
 import ToolBar from './ToolBar.vue'
 import { store, openFolder } from '../../store'
-import { tree, revealInTree, setAutoFollow, collapseAll } from '../../tree'
+import { tree, revealInTree, setAutoFollow, collapseAll, normPath } from '../../tree'
 
 const roots = ref<{ name: string; path: string; isDir: boolean }[]>([])
 const treeKey = ref(0)
@@ -14,6 +14,15 @@ async function loadRoot(): Promise<void> {
   treeKey.value++
 }
 watch(() => store.project?.path, loadRoot, { immediate: true })
+watch(() => tree.refresh, loadRoot)
+
+/** F2 on the selected row: rename it (IntelliJ: Shift+F6, VS Code / Explorer: F2) */
+function onKey(e: KeyboardEvent): void {
+  if ((e.key === 'F2' || (e.key === 'F6' && e.shiftKey)) && store.selectedPath && !tree.renaming) {
+    e.preventDefault()
+    tree.renaming = normPath(store.selectedPath)
+  }
+}
 </script>
 
 <template>
@@ -32,7 +41,7 @@ watch(() => store.project?.path, loadRoot, { immediate: true })
       <button class="icon-btn" title="새로고침" @click="loadRoot"><Icon name="refresh" :size="14" /></button>
       <button class="icon-btn" title="폴더 열기" @click="openFolder"><Icon name="open" :size="14" /></button>
     </ToolBar>
-    <div v-if="store.project" :key="treeKey" class="tree">
+    <div v-if="store.project" :key="treeKey" class="tree" tabindex="-1" @keydown="onKey">
       <div class="root-label">
         <Icon name="folder" :size="15" class="folder" />
         <b>{{ store.project.name }}</b>

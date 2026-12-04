@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, screen, nativeTheme, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { release } from 'os'
-import { join, basename } from 'path'
+import { join, basename, dirname } from 'path'
 import { promises as fs, statSync } from 'fs'
 import { publish } from './core/events'
 import './core/commands'
@@ -221,6 +221,22 @@ ipcMain.handle('fs:readDir', async (_e, dir: string): Promise<DirEntry[]> => {
   return items
     .map((d) => ({ name: d.name, path: join(dir, d.name), isDir: d.isDirectory() }))
     .sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1))
+})
+
+/** Rename a file or folder in place (project tree). Returns the new path. */
+ipcMain.handle('fs:rename', async (e, from: string, newName: string): Promise<string> => {
+  const name = newName.trim()
+  if (!name || name === '.' || name === '..' || /[\\/:*?"<>|]/.test(name) || /[. ]$/.test(name)) {
+    throw new Error(`쓸 수 없는 이름입니다: ${name || '(빈 이름)'}\n\\ / : * ? " < > | 문자와 끝의 점·공백은 쓸 수 없습니다.`)
+  }
+  const to = join(dirname(from), name)
+  if (to === from) return from
+  // a different file of that name is there already (a case-only change of the same file is fine)
+  const there = await fs.stat(to).catch(() => null)
+  if (there && to.toLowerCase() !== from.toLowerCase()) throw new Error(`같은 이름이 이미 있습니다: ${name}`)
+  await fs.rename(from, to)
+  runInScope(scopeOf(ctxOf(e.sender)), () => publish('file.rename', { from, to }, 'user'))
+  return to
 })
 
 /** The project this window should open on start (new window / command line / MIXDOG_PROJECT). */
