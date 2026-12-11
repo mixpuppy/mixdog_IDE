@@ -45,7 +45,7 @@ async function findGit(): Promise<EnvCheck['git']> {
 }
 
 export async function checkEnv(): Promise<EnvCheck> {
-  refreshPath()
-  const [git, jdks, tomcats] = await Promise.all([findGit(), listJdks(), listTomcats()])
-  return { git, jdks, tomcats, claude: findClaude() }
+  await refreshPath(0)
+  const [git, jdks, tomcats, claude] = await Promise.all([findGit(), listJdks(), listTomcats(), findClaude()])
+  return { git, jdks, tomcats, claude }
 }

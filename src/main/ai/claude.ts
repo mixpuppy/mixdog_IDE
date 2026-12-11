@@ -8,7 +8,7 @@
  */
 import { app, ipcMain, type WebContents } from 'electron'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
-import { execFileSync } from 'child_process'
+import { execFile } from 'child_process'
 import { join, delimiter } from 'path'
 import { homedir } from 'os'
 import { spawnTerm, writeTerm, killTerm } from '../core/pty'
@@ -18,15 +18,14 @@ import { findAgent, listAgents, agentLaunch, PROVIDERS, type Provider } from './
 import { ctxOf, scopeOf, type WinCtx } from '../core/windows'
 
 /** a PATH value from the registry (REG_EXPAND_SZ: %VARS% expanded) */
-function regPath(key: string): string[] {
-  try {
-    const out = execFileSync('reg', ['query', key, '/v', 'Path'], { encoding: 'utf-8', windowsHide: true, timeout: 3000 })
-    const m = /Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i.exec(out)
-    if (!m) return []
-    return m[1].trim().split(';').map((d) => d.replace(/%([^%]+)%/g, (all, v: string) => process.env[v] ?? all)).filter(Boolean)
-  } catch {
-    return []
-  }
+function regPath(key: string): Promise<string[]> {
+  // async: each `reg` run takes ~50 ms and used to block the main process (slow start, frozen IPC)
+  return new Promise((resolve) => {
+    execFile('reg', ['query', key, '/v', 'Path'], { encoding: 'utf-8', windowsHide: true, timeout: 3000 }, (err, out) => {
+      const m = err ? null : /Path\s+REG_(?:EXPAND_)?SZ\s+(.*)/i.exec(out)
+      resolve(m ? m[1].trim().split(';').map((d) => d.replace(/%([^%]+)%/g, (all, v: string) => process.env[v] ?? all)).filter(Boolean) : [])
+    })
+  })
 }
 
 /**
@@ -34,11 +33,25 @@ function regPath(key: string): string[] {
  * registry, not in this process's copy: merge the current user + system PATH back in so they are
  * found (and the terminals and Claude started from here see them too) without restarting the IDE.
  */
-export function refreshPath(): void {
-  if (process.platform !== 'win32') return
+let pathAt = 0
+let pathJob: Promise<void> | null = null
+/** at most every few seconds (several lookups in a row share one registry read) */
+export function refreshPath(maxAge = 5000): Promise<void> {
+  if (process.platform !== 'win32') return Promise.resolve()
+  if (pathJob) return pathJob
+  if (Date.now() - pathAt < maxAge) return Promise.resolve()
+  pathJob = readRegistryPath().finally(() => {
+    pathAt = Date.now()
+    pathJob = null
+  })
+  return pathJob
+}
+
+async function readRegistryPath(): Promise<void> {
+  const [user, system] = await Promise.all([regPath('HKCU\\Environment'), regPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment')])
   const now = (process.env['PATH'] ?? '').split(delimiter).filter(Boolean)
   const seen = new Set(now.map((d) => d.toLowerCase()))
-  const add = [...regPath('HKCU\\Environment'), ...regPath('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment')].filter((d) => {
+  const add = [...user, ...system].filter((d) => {
     const k = d.toLowerCase()
     if (seen.has(k)) return false
     seen.add(k)
@@ -47,8 +60,8 @@ export function refreshPath(): void {
   if (add.length) process.env['PATH'] = [...now, ...add].join(delimiter)
 }
 
-export function findClaude(): string | null {
-  refreshPath()
+export async function findClaude(): Promise<string | null> {
+  await refreshPath()
   const local = process.env['LOCALAPPDATA'] ?? ''
   const roaming = process.env['APPDATA'] ?? ''
   const candidates = [
@@ -116,7 +129,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** Codex / Antigravity / Gemini CLI in the same kind of tab, connected to the same IDE tools. */
 async function startOther(o: ClaudeStartOptions, owner: WebContents, ctx: WinCtx, p: Exclude<Provider, 'claude'>): Promise<void> {
-  const exe = findAgent(p)
+  const exe = await findAgent(p)
   const label = PROVIDERS.find((x) => x.id === p)!.label
   if (!exe) throw new Error(`${label} 을(를) 찾을 수 없습니다`)
   const { ensureMcpServer, mcpUrl } = await import('./mcp-server')
@@ -130,7 +143,7 @@ export async function startClaude(o: ClaudeStartOptions, owner: WebContents): Pr
   const ctx = ctxOf(owner)
   if (!ctx) throw new Error('IDE 창을 찾을 수 없습니다')
   if (o.provider && o.provider !== 'claude') return startOther(o, owner, ctx, o.provider)
-  const exe = findClaude()
+  const exe = await findClaude()
   if (!exe) throw new Error('Claude Code 를 찾을 수 없습니다')
   if (!UUID.test(o.sessionId) || (o.fromSessionId && !UUID.test(o.fromSessionId))) throw new Error('잘못된 세션 ID')
   const args = ['--mcp-config', await writeMcpConfig(ctx), '--allowedTools', 'mcp__mixdog', '--append-system-prompt', SYSTEM_APPEND]
@@ -143,9 +156,9 @@ export async function startClaude(o: ClaudeStartOptions, owner: WebContents): Pr
   publish('ai.session.start', { sessionId: o.sessionId, how: o.how, from: o.fromSessionId, cwd: o.cwd, permissionMode: o.permissionMode }, 'ai:claude', scopeOf(ctx))
 }
 
-ipcMain.handle('ai:agents', () => listAgents())
-ipcMain.handle('ai:status', () => {
-  const cliPath = findClaude()
+ipcMain.handle('ai:agents', (_e, fresh?: boolean) => listAgents(!!fresh))
+ipcMain.handle('ai:status', async () => {
+  const cliPath = await findClaude()
   return { available: !!cliPath, cliPath }
 })
 ipcMain.handle('ai:start', async (e, o: ClaudeStartOptions) => {

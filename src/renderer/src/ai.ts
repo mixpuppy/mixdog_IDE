@@ -101,7 +101,7 @@ export function savePrefs(): void {
 export async function checkAvailable(manual = false): Promise<void> {
   ai.checking = true
   try {
-    const [s, agents] = await Promise.all([window.api.ai.status(), window.api.ai.agents()])
+    const [s, agents] = await Promise.all([window.api.ai.status(), window.api.ai.agents(manual)])
     ai.agents = agents as AgentInfo[]
     ai.cliPath = s.cliPath ?? ''
     const installed = ai.agents.filter((a) => a.path)

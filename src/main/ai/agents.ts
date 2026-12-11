@@ -10,7 +10,7 @@
  *            (updated when a session starts, removed when the IDE quits; other entries untouched)
  */
 import { app } from 'electron'
-import { execFileSync } from 'child_process'
+import { execFile } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join, delimiter } from 'path'
 import { homedir } from 'os'
@@ -38,26 +38,44 @@ function onPath(names: string[]): string | null {
 }
 
 /** Codex desktop app (Microsoft Store) ships the CLI inside its package folder. */
-let codexAppCli: string | null | undefined
-function codexFromApp(): string | null {
-  if (codexAppCli !== undefined) return codexAppCli
-  codexAppCli = null
+// Asking PowerShell takes about a second, so the answer is kept (in userData) and only asked
+// again when the remembered file is gone (the app was updated or removed) or on "다시 확인".
+const CODEX_CACHE = (): string => join(app.getPath('userData'), 'codex-app-path.txt')
+let codexJob: Promise<string | null> | null = null
+function codexFromApp(): Promise<string | null> {
   try {
-    const loc = execFileSync('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name OpenAI.Codex).InstallLocation'], {
-      encoding: 'utf-8',
-      windowsHide: true,
-      timeout: 8000
-    }).trim()
-    const exe = loc && join(loc.split(/\r?\n/)[0], 'app', 'resources', 'codex.exe')
-    if (exe && existsSync(exe)) codexAppCli = exe
+    const known = readFileSync(CODEX_CACHE(), 'utf-8').trim()
+    if (known === '-') return Promise.resolve(null)
+    if (known && existsSync(known)) return Promise.resolve(known)
   } catch {
-    /* no Codex app */
+    /* not asked yet */
   }
-  return codexAppCli
+  codexJob ??= new Promise<string | null>((resolve) => {
+    execFile('powershell', ['-NoProfile', '-Command', '(Get-AppxPackage -Name OpenAI.Codex).InstallLocation'], { encoding: 'utf-8', windowsHide: true, timeout: 8000 }, (err, out) => {
+      const loc = err ? '' : out.trim().split(/\r?\n/)[0]
+      const exe = loc ? join(loc, 'app', 'resources', 'codex.exe') : ''
+      const found = exe && existsSync(exe) ? exe : null
+      try {
+        writeFileSync(CODEX_CACHE(), found ?? '-', 'utf-8')
+      } catch {
+        /* ignore */
+      }
+      resolve(found)
+    })
+  }).finally(() => (codexJob = null))
+  return codexJob
+}
+/** ask PowerShell again next time (the Codex app may have been installed since) */
+function forgetCodexApp(): void {
+  try {
+    writeFileSync(CODEX_CACHE(), '', 'utf-8')
+  } catch {
+    /* ignore */
+  }
 }
 
-export function findAgent(p: Provider): string | null {
-  refreshPath()
+export async function findAgent(p: Provider): Promise<string | null> {
+  await refreshPath()
   const local = process.env['LOCALAPPDATA'] ?? ''
   const roaming = process.env['APPDATA'] ?? ''
   const first = (list: string[]): string | null => list.find((f) => existsSync(f)) ?? null
@@ -65,7 +83,7 @@ export function findAgent(p: Provider): string | null {
     case 'claude':
       return findClaude()
     case 'codex':
-      return onPath(['codex.cmd', 'codex.exe']) ?? first([join(roaming, 'npm', 'codex.cmd')]) ?? codexFromApp()
+      return onPath(['codex.cmd', 'codex.exe']) ?? first([join(roaming, 'npm', 'codex.cmd')]) ?? (await codexFromApp())
     case 'agy':
       return onPath(['agy.exe']) ?? first([join(local, 'agy', 'bin', 'agy.exe')])
     case 'gemini':
@@ -73,8 +91,9 @@ export function findAgent(p: Provider): string | null {
   }
 }
 
-export function listAgents(): { id: Provider; label: string; path: string | null; install: string }[] {
-  return PROVIDERS.map((p) => ({ ...p, path: findAgent(p.id) }))
+export async function listAgents(fresh = false): Promise<{ id: Provider; label: string; path: string | null; install: string }[]> {
+  if (fresh) forgetCodexApp()
+  return Promise.all(PROVIDERS.map(async (p) => ({ ...p, path: await findAgent(p.id) })))
 }
 
 /* ---- agy: the shared MCP config file ---- */
