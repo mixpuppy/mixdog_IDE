@@ -2,7 +2,7 @@
 /** Right panel for a selected commit: message, author, parents, changed files. */
 import { computed, ref } from 'vue'
 import GitFileList from './GitFileList.vue'
-import { git, select, openCommitDiff, refsAt, newBranch, checkout, cherryPick, revert, commitFileMenu, exportChangedZip, type FileChange } from '../../git'
+import { git, select, openCommitDiff, refsAt, newBranch, checkout, cherryPick, revert, commitFileMenu, exportChangedZip, copyCommitLinks, type FileChange } from '../../git'
 import { store } from '../../store'
 import { toast } from '../../ide'
 
@@ -97,6 +97,7 @@ function copy(text: string): void {
         <button class="btn small" @click="checkout(d.hash)">체크아웃</button>
         <button class="btn small" @click="cherryPick(d.hash)">체리픽</button>
         <button class="btn small" @click="revert(d.hash)">Revert</button>
+        <button class="btn small" title="커밋 제목에 GitLab 커밋 페이지 링크를 걸어 복사합니다 (메신저·메일·문서에 붙여 넣기)" @click="copyCommitLinks([d.hash])">링크 복사</button>
       </div>
     </div>
     <div class="split" title="드래그해서 크기 조절 · 더블클릭하면 원래대로" @mousedown.prevent="drag" @dblclick="resetSplit" />

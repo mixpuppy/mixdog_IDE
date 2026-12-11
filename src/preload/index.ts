@@ -181,6 +181,7 @@ const api = {
     commit: (p: string, hash: string) => invoke<Obj>('git:commit', p, hash),
     commits: (p: string, hashes: string[]) => invoke<Obj>('git:commits', p, hashes),
     fileAt: (p: string, rev: string, path: string) => invoke<{ text: string | null; binary: boolean }>('git:fileAt', p, rev, path),
+    copyCommitLinks: (p: string, hashes: string[]) => invoke<{ count: number; unpushed: number; url: string }>('git:copyCommitLinks', p, hashes),
     exportZip: (p: string, files: { path: string; rev: string }[], name: string) =>
       invoke<{ count: number; skipped: string[]; path: string } | null>('git:exportZip', p, files, name),
     diffText: (p: string, spec: unknown, context: number, ignoreWs: boolean) => invoke<string>('git:diffText', p, spec, context, ignoreWs),

@@ -1,5 +1,5 @@
 /** IPC handlers for project settings, JDK / Maven / Tomcat, build and run. */
-import { app, ipcMain, dialog, shell, BrowserWindow } from 'electron'
+import { app, ipcMain, dialog, shell, clipboard, BrowserWindow } from 'electron'
 import { existsSync, readFileSync } from 'fs'
 import { join, basename, dirname, sep } from 'path'
 import { publish, history } from './core/events'
@@ -183,6 +183,16 @@ handle('git:log', async (p: string, limit?: number, scope?: 'all' | 'current', c
 handle('git:commit', async (p: string, hash: string) => G.commitDetail(p, hash))
 handle('git:commits', async (p: string, hashes: string[]) => G.commitsChanges(p, hashes))
 handle('git:fileAt', async (p: string, rev: string, path: string) => G.fileAt(p, rev, path))
+/** Copy commit links: rich text (subject as a hyperlink) + plain "[subject](url)" for plain-text editors. */
+handle('git:copyCommitLinks', async (p: string, hashes: string[]) => {
+  const r = await G.commitLinks(p, hashes)
+  const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  clipboard.write({
+    html: r.links.map((l) => `<a href="${esc(l.url)}">${esc(l.subject)}</a>`).join('<br>'),
+    text: r.links.map((l) => `[${l.subject}](${l.url})`).join('\n')
+  })
+  return { count: r.links.length, unpushed: r.unpushed.length, url: r.links[0]?.url ?? '' }
+})
 handle('git:exportZip', async (p: string, files: { path: string; rev: string }[], name: string) => {
   const win = BrowserWindow.getFocusedWindow()
   const opts = { title: '변경 파일 ZIP 저장', defaultPath: join(app.getPath('downloads'), name), filters: [{ name: 'ZIP', extensions: ['zip'] }] }

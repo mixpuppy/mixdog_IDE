@@ -271,6 +271,19 @@ export function closeFileHistory(): void {
 }
 
 /** From the editor's annotation: open the commit in the Git view with this file's change shown. */
+/** Copy "subject" hyperlinked to the commit's page on GitLab / GitHub (oldest first for several). */
+export async function copyCommitLinks(hashes: string[]): Promise<void> {
+  if (!store.project || !hashes.length) return
+  try {
+    const r = await window.api.git.copyCommitLinks(store.project.path, hashes)
+    const what = r.count > 1 ? `커밋 링크 ${r.count}개` : '커밋 링크'
+    if (r.unpushed) toast(`${what}를 복사했습니다. 단, ${r.unpushed}개는 아직 푸시하지 않아 링크가 열리지 않습니다.`, 'info')
+    else toast(`${what}를 복사했습니다 (붙여 넣으면 제목에 링크가 걸립니다)`, 'ok')
+  } catch {
+    /* toast via event */
+  }
+}
+
 /** absolute path of a repo-relative file */
 export function repoPath(rel: string): string {
   const root = (git.status?.root ?? store.project?.path ?? '').replace(/[\\/]+$/, '')

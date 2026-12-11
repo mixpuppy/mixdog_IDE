@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** Commit graph (GitKraken style): lanes, ref pills, subject, author, date. */
 import { computed, ref, watch, nextTick } from 'vue'
-import { git, WIP, select, selectMore, isPicked, cherryPickMany, revertMany, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, type GraphRow, type RefInfo } from '../../git'
+import { git, WIP, select, selectMore, isPicked, cherryPickMany, revertMany, loadMore, refsAt, ago, laneColor, checkout, newBranch, reset, revert, cherryPick, merge, deleteBranch, createTag, pushTag, deleteTag, closeFileHistory, copyCommitLinks, type GraphRow, type RefInfo } from '../../git'
 import { openMenu, type MenuItem } from '../../ui'
 import { toast } from '../../ide'
 
@@ -82,6 +82,7 @@ function multiMenu(e: MouseEvent): void {
       sep: true,
       action: () => navigator.clipboard.writeText([...hs].reverse().join('\n')).then(() => toast('복사됨 (오래된 것부터)', 'ok'))
     },
+    { label: `커밋 링크 ${n}개 복사`, hint: '제목에 링크', action: () => copyCommitLinks([...hs].reverse()) },
     {
       label: '커밋 목록 복사 (해시 + 메시지)',
       action: () => {
@@ -115,7 +116,8 @@ function rowMenu(e: MouseEvent, row: GraphRow): void {
       label: `커밋 해시 복사 (${short})`,
       sep: true,
       action: () => navigator.clipboard.writeText(h).then(() => toast('복사됨', 'ok'))
-    }
+    },
+    { label: '커밋 링크 복사', hint: '제목에 링크', action: () => copyCommitLinks([h]) }
   ]
   openMenu(e, items)
 }

@@ -642,6 +642,32 @@ export function webUrl(remoteUrl: string): string | null {
 }
 
 /**
+ * Web links of commits ("[subject](url)" for each), for pasting into a messenger / issue.
+ * Remote: the current branch's upstream remote, else origin, else the first one.
+ * `unpushed` lists commits no remote branch contains yet (their link would not open).
+ */
+export async function commitLinks(projectPath: string, hashes: string[]): Promise<{ links: { hash: string; subject: string; url: string }[]; unpushed: string[] }> {
+  const root = await needRoot(projectPath)
+  const remotes = (await git(root, ['remote'])).split(/\r?\n/).filter(Boolean)
+  if (!remotes.length) throw new GitError('원격 저장소가 없어 링크를 만들 수 없습니다')
+  const up = await git(root, ['rev-parse', '--abbrev-ref', '@{u}']).then((s) => s.trim(), () => '')
+  const remote = remotes.find((r) => up.startsWith(r + '/')) ?? (remotes.includes('origin') ? 'origin' : remotes[0])
+  const web = webUrl(await git(root, ['remote', 'get-url', remote]))
+  if (!web) throw new GitError('원격 주소를 웹 주소로 바꿀 수 없습니다')
+  const path = /github\.com/i.test(web) ? 'commit' : /bitbucket/i.test(web) ? 'commits' : '-/commit'
+  const links: { hash: string; subject: string; url: string }[] = []
+  const unpushed: string[] = []
+  for (const h of hashes) {
+    const full = (await git(root, ['rev-parse', `${h}^{commit}`])).trim()
+    const subject = (await git(root, ['log', '-1', '--format=%s', full])).trim()
+    links.push({ hash: full, subject, url: `${web}/${path}/${full}` })
+    const on = await git(root, ['branch', '-r', '--contains', full]).then((s) => s.trim(), () => '')
+    if (!on) unpushed.push(full)
+  }
+  return { links, unpushed }
+}
+
+/**
  * Open the "new merge request" page (GitLab) / compare page (GitHub, Bitbucket) in the browser.
  * The branch must already be on the remote.
  */
